@@ -225,6 +225,7 @@ describe('Invoices API (e2e)', () => {
     for (const path of [
       base,
       `${base}/summary`,
+      `${base}/monthly-summary?month=2020-01`,
       `${base}/settings`,
       `${base}/options`,
       `${base}/student-options`,
@@ -836,6 +837,122 @@ describe('Invoices API (e2e)', () => {
       })
       .expect(409);
   });
+  it('separates billing periods from WIB payment months and excludes reversals and other tenants', async () => {
+    const december = await issue(new Date('2019-12-01T01:00:00+07:00'));
+    const source = await db.manager.findOneByOrFail(InvoiceEntity, {
+      id: december.id,
+    });
+    const periods = await db.manager.save(
+      InvoiceEntity,
+      ['2020-01', '2020-02'].map((period) => ({
+        ...source,
+        id: randomUUID(),
+        period,
+        number: `INV-MONTHLY-${period}`,
+        issuedDate: `${period}-01`,
+        dueDate: `${period}-01`,
+        suspensionDate: `${period}-02`,
+      })),
+    );
+    const january = await detail(periods[0].id);
+    const february = await detail(periods[1].id);
+    for (const [invoice, paidAt] of [
+      [december, '2020-02-29T23:59:59+07:00'],
+      [january, '2020-02-01T00:00:00+07:00'],
+      [february, '2020-03-01T00:00:00+07:00'],
+    ] as const) {
+      await request(app.getHttpServer())
+        .post(`${base}/${invoice.id}/payments`)
+        .set(auth())
+        .send({ ...paymentBody(invoice), paidAt })
+        .expect(201);
+    }
+    const foreignMonthlyTenant = await db.manager.save(TenantEntity, {
+      ...(await db.manager.findOneByOrFail(TenantEntity, {
+        id: foreignTenantId,
+      })),
+      id: randomUUID(),
+      name: 'Foreign monthly summary fixture',
+    });
+    const foreignStudent = await db.manager.save(StudentEntity, {
+      ...student,
+      id: randomUUID(),
+      tenantId: foreignMonthlyTenant.id,
+      studentCode: `MONTH-${randomUUID().slice(0, 8)}`,
+    });
+    const sourceInvoice = await db.manager.findOneByOrFail(InvoiceEntity, {
+      id: january.id,
+    });
+    const foreignInvoice = await db.manager.save(InvoiceEntity, {
+      ...sourceInvoice,
+      id: randomUUID(),
+      tenantId: foreignMonthlyTenant.id,
+      studentId: foreignStudent.id,
+      number: 'FOREIGN-MONTHLY',
+    });
+    const sourcePayment = await db.manager.findOneByOrFail(
+      InvoicePaymentEntity,
+      { invoiceId: january.id },
+    );
+    await db.manager.save(InvoicePaymentEntity, {
+      ...sourcePayment,
+      id: randomUUID(),
+      tenantId: foreignMonthlyTenant.id,
+      invoiceId: foreignInvoice.id,
+      requestId: randomUUID(),
+    });
+
+    const summary = async (month: string) => {
+      const response = await request(app.getHttpServer())
+        .get(`${base}/monthly-summary`)
+        .query({ month })
+        .set(auth())
+        .expect(200);
+      return response.body as {
+        receivedAmount: number;
+        paidAmount: number;
+        total: number;
+        pending: number;
+      };
+    };
+    expect(await summary('2020-01')).toMatchObject({
+      total: 1,
+      pending: 0,
+      paidAmount: 450_000,
+      receivedAmount: 0,
+    });
+    expect(await summary('2020-02')).toMatchObject({
+      total: 1,
+      pending: 0,
+      paidAmount: 450_000,
+      receivedAmount: 900_000,
+    });
+    expect(await summary('2020-03')).toMatchObject({
+      total: 0,
+      receivedAmount: 450_000,
+    });
+
+    const paidDecember = await detail(december.id);
+    await request(app.getHttpServer())
+      .post(
+        `${base}/${december.id}/payments/${paidDecember.payments[0].id}/reversals`,
+      )
+      .set(auth())
+      .send({
+        version: paidDecember.version,
+        reason: 'Salah pencatatan pembayaran',
+      })
+      .expect(201);
+    expect(await summary('2020-02')).toMatchObject({ receivedAmount: 450_000 });
+    for (const month of ['2020-13', '9999-12']) {
+      await request(app.getHttpServer())
+        .get(`${base}/monthly-summary`)
+        .query({ month })
+        .set(auth())
+        .expect(400);
+    }
+  });
+
   it('keeps the student blocked when another overdue invoice is still unpaid', async () => {
     const first = await issue();
     const source = await db.manager.findOneByOrFail(InvoiceEntity, {

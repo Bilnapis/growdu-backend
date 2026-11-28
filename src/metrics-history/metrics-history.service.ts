@@ -24,6 +24,14 @@ export class MetricsHistoryService {
   ): Promise<number | null> {
     const today = jakartaDate(now);
     const cutoff = new Date(`${today.slice(0, 7)}-01T00:00:00+07:00`);
+    return this.getActiveBefore(tenantId, entityType, cutoff);
+  }
+
+  async getActiveBefore(
+    tenantId: string,
+    entityType: MetricEntityType,
+    cutoff: Date,
+  ): Promise<number | null> {
     const tracking = await this.state.findOneBy({ id: 1 });
 
     // Initial snapshots describe the migration date, never an earlier month.

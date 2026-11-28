@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { MonthlyCountResponseDto } from '../common/dto/monthly-summary.dto.js';
+import { monthRange } from '../common/month-range.js';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { ConfigurationsService } from '../class-sessions/configurations.service.js';
@@ -133,6 +135,29 @@ export class StudyGroupsService {
       schedulesToday,
     };
   }
+  async getMonthlySummary(
+    tenantId: string,
+    month: string,
+  ): Promise<MonthlyCountResponseDto> {
+    const { start, end } = monthRange(month);
+    const raw = await this.dataSource
+      .getRepository(StudyGroupEntity)
+      .createQueryBuilder('group')
+      .select('COUNT(*)', 'count')
+      .addSelect(
+        'COALESCE(SUM(group.created_at < :start), 0)',
+        'previousMonthCount',
+      )
+      .where('group.tenant_id = :tenantId', { tenantId })
+      .andWhere('group.created_at < :end', { end })
+      .setParameter('start', start)
+      .getRawOne<{ count: string; previousMonthCount: string }>();
+    return {
+      count: Number(raw?.count ?? 0),
+      previousMonthCount: Number(raw?.previousMonthCount ?? 0),
+    };
+  }
+
   async findOne(tenantId: string, id: string): Promise<StudyGroupResponseDto> {
     const group = await this.requireGroup(tenantId, id);
     const item = (await this.toListItems(tenantId, [group]))[0];

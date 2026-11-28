@@ -10,11 +10,13 @@ import {
 } from '../common/dto/pagination-query.dto.js';
 import { EntityStatus } from '../common/enums/entity-status.enum.js';
 import { jakartaDate } from '../common/jakarta-date.js';
+import { monthRange } from '../common/month-range.js';
 import { setStudentMonthlyFee } from '../students/student-billing.js';
 import { StudentEntity } from '../students/entities/student.entity.js';
 import {
   InvoiceEntity,
   InvoiceItemEntity,
+  InvoicePaymentEntity,
   InvoiceSettingsEntity,
 } from './entities/invoice.entity.js';
 import {
@@ -24,7 +26,10 @@ import {
   type UpdateInvoiceItemsDto,
   type UpdateInvoiceSettingsDto,
 } from './dto/invoice-input.dto.js';
-import type { InvoiceSummaryResponseDto } from './dto/invoice-response.dto.js';
+import type {
+  InvoiceMonthlySummaryResponseDto,
+  InvoiceSummaryResponseDto,
+} from './dto/invoice-response.dto.js';
 import { InvoiceStore } from './invoice-store.service.js';
 import { invoiceTotal } from './invoice-rules.js';
 
@@ -87,6 +92,18 @@ export class InvoicesService {
     const raw = await this.query(tenantId, query, false)
       .select('COUNT(*)', 'total')
       .addSelect('COALESCE(SUM(invoice.total),0)', 'totalAmount')
+      .addSelect(
+        'COALESCE(SUM(IF(invoice.paid_at IS NOT NULL, invoice.total, 0)),0)',
+        'paidAmount',
+      )
+      .addSelect(
+        'COALESCE(SUM(IF(invoice.paid_at IS NULL AND invoice.due_date>=:today, invoice.total, 0)),0)',
+        'unpaidAmount',
+      )
+      .addSelect(
+        'COALESCE(SUM(IF(invoice.paid_at IS NULL AND invoice.due_date<:today, invoice.total, 0)),0)',
+        'overdueAmount',
+      )
       .addSelect('COALESCE(SUM(invoice.paid_at IS NOT NULL),0)', 'paid')
       .addSelect(
         'COALESCE(SUM(invoice.paid_at IS NULL AND invoice.due_date>=:today),0)',
@@ -100,6 +117,9 @@ export class InvoicesService {
       .getRawOne<{
         total: string;
         totalAmount: string;
+        paidAmount: string;
+        unpaidAmount: string;
+        overdueAmount: string;
         paid: string;
         unpaid: string;
         overdue: string;
@@ -109,10 +129,40 @@ export class InvoicesService {
     return {
       total: Number(raw?.total ?? 0),
       totalAmount: Number(raw?.totalAmount ?? 0),
+      paidAmount: Number(raw?.paidAmount ?? 0),
+      unpaidAmount: Number(raw?.unpaidAmount ?? 0),
+      overdueAmount: Number(raw?.overdueAmount ?? 0),
       paid: Number(raw?.paid ?? 0),
       unpaid,
       overdue,
       pending: unpaid + overdue,
+    };
+  }
+
+  async monthlySummary(
+    tenantId: string,
+    month: string,
+  ): Promise<InvoiceMonthlySummaryResponseDto> {
+    const { start, end } = monthRange(month);
+    const filters = new InvoiceQueryDto();
+    filters.period = month;
+    const [summary, payments] = await Promise.all([
+      this.summary(tenantId, filters),
+      this.store.db
+        .getRepository(InvoicePaymentEntity)
+        .createQueryBuilder('payment')
+        .select('COALESCE(SUM(payment.amount),0)', 'receivedAmount')
+        .where('payment.tenant_id = :tenantId', { tenantId })
+        .andWhere('payment.reversed_at IS NULL')
+        .andWhere('payment.paid_at >= :start AND payment.paid_at < :end', {
+          start,
+          end,
+        })
+        .getRawOne<{ receivedAmount: string }>(),
+    ]);
+    return {
+      ...summary,
+      receivedAmount: Number(payments?.receivedAmount ?? 0),
     };
   }
 

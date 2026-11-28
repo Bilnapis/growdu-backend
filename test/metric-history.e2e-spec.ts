@@ -7,6 +7,7 @@ import { configureApplication } from '../src/app.setup.js';
 import { EntityStatus } from '../src/common/enums/entity-status.enum.js';
 import { PasswordHashService } from '../src/common/security/password-hash.service.js';
 import { MetricStatusHistoryEntity } from '../src/metrics-history/entities/metric-status-history.entity.js';
+import { MetricHistoryStateEntity } from '../src/metrics-history/entities/metric-history-state.entity.js';
 import { MetricsHistoryService } from '../src/metrics-history/metrics-history.service.js';
 import { OwnerEntity } from '../src/owners/entities/owner.entity.js';
 import {
@@ -228,6 +229,99 @@ describe('Metric history (e2e)', () => {
     }
   });
 
+  it('validates monthly summaries, preserves tenant guards and reports unavailable history', async () => {
+    const selected = await tenant();
+    await student(selected.id);
+    await tutor(selected.id);
+    const month = jakartaDate().slice(0, 7);
+    for (const resource of ['students', 'tutors', 'study-groups']) {
+      const path = `/api/v1/${resource}/monthly-summary`;
+      await request(app.getHttpServer()).get(path).query({ month }).expect(401);
+      await request(app.getHttpServer())
+        .get(path)
+        .query({ month })
+        .auth(token, { type: 'bearer' })
+        .expect(403);
+      for (const invalid of [undefined, '2026-13', '9999-12', '2026-1']) {
+        await request(app.getHttpServer())
+          .get(path)
+          .query(invalid ? { month: invalid } : {})
+          .auth(token, { type: 'bearer' })
+          .set('X-Tenant-Id', selected.id)
+          .expect(400);
+      }
+      const current = await request(app.getHttpServer())
+        .get(path)
+        .query({ month })
+        .auth(token, { type: 'bearer' })
+        .set('X-Tenant-Id', selected.id)
+        .expect(200);
+      expect(current.body.count).toBe(resource === 'study-groups' ? 0 : 1);
+      const historical = await request(app.getHttpServer())
+        .get(path)
+        .query({ month: '1000-01' })
+        .auth(token, { type: 'bearer' })
+        .set('X-Tenant-Id', selected.id)
+        .expect(200);
+      expect(historical.body).toEqual(
+        resource === 'study-groups'
+          ? { count: 0, previousMonthCount: 0 }
+          : { count: null, previousMonthCount: null },
+      );
+    }
+  });
+
+  it('reconstructs selected historical months rather than returning current active counts', async () => {
+    const selected = await tenant();
+    const date = new Date(`${jakartaDate().slice(0, 7)}-01T00:00:00Z`);
+    date.setUTCMonth(date.getUTCMonth() - 1);
+    const previousMonth = date.toISOString().slice(0, 7);
+    date.setUTCMonth(date.getUTCMonth() - 1);
+    const earlierMonth = date.toISOString().slice(0, 7);
+    const marker = await db.manager.findOneByOrFail(MetricHistoryStateEntity, {
+      id: 1,
+    });
+    try {
+      await db.manager.update(MetricHistoryStateEntity, 1, {
+        startedAt: new Date(`${earlierMonth}-01T00:00:00+07:00`),
+      });
+      const item = await student(selected.id);
+      await latestDate(
+        selected.id,
+        item.id,
+        `${earlierMonth}-10T00:00:00+07:00`,
+      );
+      item.status = EntityStatus.Inactive;
+      await db.manager.save(item);
+      await latestDate(
+        selected.id,
+        item.id,
+        `${previousMonth}-10T00:00:00+07:00`,
+      );
+      item.status = EntityStatus.Active;
+      await db.manager.save(item);
+      await student(selected.id);
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/students/monthly-summary')
+        .query({ month: previousMonth })
+        .auth(token, { type: 'bearer' })
+        .set('X-Tenant-Id', selected.id)
+        .expect(200);
+      expect(response.body).toEqual({ count: 0, previousMonthCount: 1 });
+      const current = await request(app.getHttpServer())
+        .get('/api/v1/students/monthly-summary')
+        .query({ month: jakartaDate().slice(0, 7) })
+        .auth(token, { type: 'bearer' })
+        .set('X-Tenant-Id', selected.id)
+        .expect(200);
+      expect(current.body).toEqual({ count: 2, previousMonthCount: 0 });
+    } finally {
+      await db.manager.update(MetricHistoryStateEntity, 1, {
+        startedAt: marker.startedAt,
+      });
+    }
+  });
+
   it('counts groups created before the month boundary separately from this month and other tenants', async () => {
     const selected = await tenant();
     const foreign = await tenant();
@@ -266,5 +360,12 @@ describe('Metric history (e2e)', () => {
       .set('X-Tenant-Id', selected.id)
       .expect(200);
     expect(response.body).toMatchObject({ total: 3, previousMonthTotal: 2 });
+    const monthly = await request(app.getHttpServer())
+      .get('/api/v1/study-groups/monthly-summary')
+      .query({ month: today.slice(0, 7) })
+      .auth(token, { type: 'bearer' })
+      .set('X-Tenant-Id', selected.id)
+      .expect(200);
+    expect(monthly.body).toEqual({ count: 3, previousMonthCount: 2 });
   });
 });

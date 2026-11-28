@@ -36,6 +36,7 @@ import { UserRole } from '../users/entities/user.entity.js';
 import { ApiPaginatedResponse } from '../common/swagger/api-paginated-response.decorator.js';
 import { ApiProtectedEndpointErrors } from '../common/swagger/api-error-responses.decorator.js';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
+import { MonthlySummaryQueryDto } from '../common/dto/monthly-summary.dto.js';
 import {
   GenerateInvoicesDto,
   InvoiceQueryDto,
@@ -54,6 +55,7 @@ import {
   InvoiceOptionsResponseDto,
   InvoiceSettingsResponseDto,
   InvoiceSummaryResponseDto,
+  InvoiceMonthlySummaryResponseDto,
   InvoiceStudentOptionResponseDto,
 } from './dto/invoice-response.dto.js';
 import { InvoicesService } from './invoices.service.js';
@@ -83,6 +85,14 @@ export class InvoicesController {
   @ApiPaginatedResponse(InvoiceListResponseDto)
   list(@CurrentUser() u: AuthenticatedUser, @Query() q: InvoiceQueryDto) {
     return this.invoices.list(u.tenantId, q);
+  }
+  @Get('monthly-summary')
+  @ApiOkResponse({ type: InvoiceMonthlySummaryResponseDto })
+  monthlySummary(
+    @CurrentUser() u: AuthenticatedUser,
+    @Query() q: MonthlySummaryQueryDto,
+  ) {
+    return this.invoices.monthlySummary(u.tenantId, q.month);
   }
   @Get('summary')
   @ApiOkResponse({ type: InvoiceSummaryResponseDto })

@@ -105,11 +105,25 @@ export class InvoiceDetailResponseDto extends InvoiceListResponseDto {
 }
 export class InvoiceSummaryResponseDto {
   @ApiProperty() totalAmount: number;
+  @ApiProperty({
+    description:
+      'Total value of settled invoices in the selected billing period.',
+  })
+  paidAmount: number;
+  @ApiProperty() unpaidAmount: number;
+  @ApiProperty() overdueAmount: number;
   @ApiProperty() total: number;
   @ApiProperty() paid: number;
   @ApiProperty() unpaid: number;
   @ApiProperty() overdue: number;
   @ApiProperty() pending: number;
+}
+export class InvoiceMonthlySummaryResponseDto extends InvoiceSummaryResponseDto {
+  @ApiProperty({
+    description:
+      'Non-reversed payments received during the selected calendar month in Asia/Jakarta, regardless of invoice billing period.',
+  })
+  receivedAmount: number;
 }
 export class InvoiceGenerationResponseDto {
   @ApiProperty() created: number;

@@ -14,6 +14,10 @@ import {
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import {
+  MonthlyCountResponseDto,
+  MonthlySummaryQueryDto,
+} from '../common/dto/monthly-summary.dto.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { TenantScoped } from '../auth/decorators/tenant-scoped.decorator.js';
@@ -94,6 +98,15 @@ export class TutorsController {
   @ApiOkResponse({ type: TutorFormOptionsDto })
   getFormOptions(): TutorFormOptionsDto {
     return this.tutorsService.getFormOptions();
+  }
+
+  @Get('monthly-summary')
+  @ApiOkResponse({ type: MonthlyCountResponseDto })
+  getMonthlySummary(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: MonthlySummaryQueryDto,
+  ): Promise<MonthlyCountResponseDto> {
+    return this.tutorsService.getMonthlySummary(user.tenantId, query.month);
   }
 
   @Get('summary')

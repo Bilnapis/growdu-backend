@@ -5,6 +5,9 @@ import {
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { MetricsHistoryService } from '../metrics-history/metrics-history.service.js';
+import { MonthlyCountResponseDto } from '../common/dto/monthly-summary.dto.js';
+import { jakartaDate } from '../common/jakarta-date.js';
+import { monthRange } from '../common/month-range.js';
 import {
   createPaginationMeta,
   PaginatedResponse,
@@ -76,6 +79,22 @@ export class StudentsService {
       this.metricsHistory.getPreviousMonthActive(tenantId, 'student'),
     ]);
     return { ...summary, previousMonthActive };
+  }
+
+  async getMonthlySummary(
+    tenantId: string,
+    month: string,
+  ): Promise<MonthlyCountResponseDto> {
+    const { start, end } = monthRange(month);
+    const [count, previousMonthCount] = await Promise.all([
+      month === jakartaDate().slice(0, 7)
+        ? this.dataSource
+            .getRepository(StudentEntity)
+            .countBy({ tenantId, status: EntityStatus.Active })
+        : this.metricsHistory.getActiveBefore(tenantId, 'student', end),
+      this.metricsHistory.getActiveBefore(tenantId, 'student', start),
+    ]);
+    return { count, previousMonthCount };
   }
 
   async findOne(tenantId: string, id: string): Promise<StudentResponseDto> {

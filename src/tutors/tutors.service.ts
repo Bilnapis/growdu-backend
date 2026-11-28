@@ -6,6 +6,9 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MetricsHistoryService } from '../metrics-history/metrics-history.service.js';
+import { MonthlyCountResponseDto } from '../common/dto/monthly-summary.dto.js';
+import { jakartaDate } from '../common/jakarta-date.js';
+import { monthRange } from '../common/month-range.js';
 import { AuthSessionEntity } from '../auth/entities/auth-session.entity.js';
 import { isDuplicateEntryError } from '../common/database/database-error.util.js';
 import {
@@ -48,6 +51,22 @@ export class TutorsService {
       this.metricsHistory.getPreviousMonthActive(tenantId, 'tutor'),
     ]);
     return { active, previousMonthActive };
+  }
+
+  async getMonthlySummary(
+    tenantId: string,
+    month: string,
+  ): Promise<MonthlyCountResponseDto> {
+    const { start, end } = monthRange(month);
+    const [count, previousMonthCount] = await Promise.all([
+      month === jakartaDate().slice(0, 7)
+        ? this.dataSource
+            .getRepository(TutorEntity)
+            .countBy({ tenantId, status: EntityStatus.Active })
+        : this.metricsHistory.getActiveBefore(tenantId, 'tutor', end),
+      this.metricsHistory.getActiveBefore(tenantId, 'tutor', start),
+    ]);
+    return { count, previousMonthCount };
   }
 
   async findAll(
