@@ -107,6 +107,27 @@ memberikan akses ke tarif SPP.
 
 ## Penyimpanan dan operasi
 
+Di aplikasi, tombol **Unduh PDF** membuka preview invoice pada tab baru. Gunakan
+tombol unduh atau cetak pada penampil PDF browser bila diperlukan.
+
+PDF invoice memakai layout A4: identitas lembaga di kiri dan judul di kanan kop.
+Nomor, tanggal, dan jatuh tempo tersusun horizontal dalam tiga kolom di bawah kop,
+dengan label tebal di atas nilainya. Berikutnya penerima, tabel rincian, ringkasan tagihan, catatan/rekening,
+dan ruang tanda tangan administrasi. Identitas serta rekening berasal dari
+snapshot invoice. Pembayaran yang dibatalkan tidak mengurangi sisa tagihan;
+invoice lunas menampilkan sisa Rp 0. Potongan ditampilkan sebagai nominal negatif.
+Tabel panjang berlanjut ke halaman berikutnya dengan header tabel berulang.
+Alamat lembaga yang terlalu panjang untuk header ditampilkan penuh di bawahnya.
+Logo terbaru dari pengaturan bimbel ditampilkan di kiri nama lembaga pada kop.
+Logo PNG/JPEG dari upload lokal atau URL publik dapat digunakan (maksimal 5 MB,
+waktu pengambilan URL maksimal 5 detik). Jika logo belum diatur/tidak tersedia,
+atau gambar tidak dapat diproses, PDF tetap diterbitkan dengan nama lembaga.
+Gambar dibatasi 4 megapiksel untuk pemrosesan. Ruang tanda tangan memakai nama
+lembaga dan label Administrasi karena data belum menyimpan nama penandatangan.
+Warna aksen dan latar header tabel mengikuti warna tema bimbel terbaru pada
+pengaturan, termasuk saat mengunduh ulang invoice lama. Warna teks disesuaikan
+agar tetap terbaca di atas kertas putih dan latar tabel yang terang.
+
 `INVOICE_AUTOMATION_ENABLED=true` mengaktifkan job. Unit/E2E test tidak menjalankan
 job berkala; pengujian memanggil service dengan clock terkontrol.
 

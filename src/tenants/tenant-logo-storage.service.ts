@@ -84,7 +84,7 @@ function getPngDimensions(
   };
 }
 
-function getJpegDimensions(
+export function getJpegDimensions(
   buffer: Buffer,
 ): { width: number; height: number } | null {
   if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8)
