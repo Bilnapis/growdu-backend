@@ -1,6 +1,6 @@
 import type { InvoiceDetailResponseDto } from './dto/invoice-response.dto.js';
-import { invoicePdfColors } from './invoice-pdf-theme.js';
-import { maxInvoiceLogoPixels } from './invoice-pdf-logo-image.js';
+import { tenantPdfColors } from '../common/pdf/tenant-pdf-theme.js';
+import { maxTenantLogoPixels } from '../common/pdf/tenant-pdf-logo-image.js';
 
 const bold = 'Helvetica-Bold';
 const italic = 'Helvetica-Oblique';
@@ -30,7 +30,7 @@ export function renderInvoice(
   primaryColor: string,
   logo: Buffer | null = null,
 ): void {
-  const colors = invoicePdfColors(primaryColor);
+  const colors = tenantPdfColors(primaryColor);
   const { snapshot } = invoice;
   const tenantName = compact(snapshot.tenantName);
   const tenantAddress = compact(snapshot.tenantAddress ?? '');
@@ -157,7 +157,7 @@ export function renderInvoice(
         Number.isSafeInteger(image.height) &&
         image.width > 0 &&
         image.height > 0 &&
-        image.width * image.height <= maxInvoiceLogoPixels
+        image.width * image.height <= maxTenantLogoPixels
       ) {
         doc.image(logo, left, top, {
           fit: [logoSize, logoSize],

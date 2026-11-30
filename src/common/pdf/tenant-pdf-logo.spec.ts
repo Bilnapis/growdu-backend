@@ -5,8 +5,8 @@ import { lookup } from 'node:dns';
 import { Socket } from 'node:net';
 import { open } from 'node:fs/promises';
 import { deflateSync } from 'node:zlib';
-import { loadInvoiceLogo } from './invoice-pdf-logo.js';
-import { invoiceLogoImage } from './invoice-pdf-logo-image.js';
+import { loadTenantPdfLogo } from './tenant-pdf-logo.js';
+import { tenantLogoImage } from './tenant-pdf-logo-image.js';
 
 vi.mock('node:http', async (original) => ({
   ...(await original<typeof import('node:http')>()),
@@ -69,7 +69,7 @@ describe('invoice PDF logo loading', () => {
       '/uploads/tenant-logos/abc123.png',
       `${publicBaseUrl}/uploads/tenant-logos/abc123.png`,
     ]) {
-      expect(await loadInvoiceLogo(url, publicBaseUrl)).toEqual(png);
+      expect(await loadTenantPdfLogo(url, publicBaseUrl)).toEqual(png);
     }
     expect(close).toHaveBeenCalledTimes(2);
     expect(httpsGet).not.toHaveBeenCalled();
@@ -77,7 +77,7 @@ describe('invoice PDF logo loading', () => {
 
   it('loads a public remote logo using a fresh connection and a bounded request', async () => {
     expect(
-      await loadInvoiceLogo('https://logo.example/brand.png', publicBaseUrl),
+      await loadTenantPdfLogo('https://logo.example/brand.png', publicBaseUrl),
     ).toEqual(png);
     expect(httpsGet).toHaveBeenCalledWith(
       expect.any(URL),
@@ -100,7 +100,10 @@ describe('invoice PDF logo loading', () => {
     } as unknown as Awaited<ReturnType<typeof open>>);
     expect(
       (
-        await loadInvoiceLogo('/uploads/tenant-logos/abc123.png', publicBaseUrl)
+        await loadTenantPdfLogo(
+          '/uploads/tenant-logos/abc123.png',
+          publicBaseUrl,
+        )
       )?.equals(large),
     ).toBe(true);
     expect(close).toHaveBeenCalledOnce();
@@ -108,7 +111,7 @@ describe('invoice PDF logo loading', () => {
 
   it('does not substitute a local upload for a foreign URL with the same pathname', async () => {
     expect(
-      await loadInvoiceLogo(
+      await loadTenantPdfLogo(
         'https://logo.example/uploads/tenant-logos/abc123.png',
         publicBaseUrl,
       ),
@@ -126,7 +129,7 @@ describe('invoice PDF logo loading', () => {
     'https://user:secret@logo.example/a.png',
     '/uploads/tenant-logos/../../private.png',
   ])('skips unsafe logo location %s', async (url) => {
-    expect(await loadInvoiceLogo(url, publicBaseUrl)).toBeNull();
+    expect(await loadTenantPdfLogo(url, publicBaseUrl)).toBeNull();
     expect(open).not.toHaveBeenCalled();
     expect(httpGet).not.toHaveBeenCalled();
     expect(httpsGet).not.toHaveBeenCalled();
@@ -137,14 +140,14 @@ describe('invoice PDF logo loading', () => {
       callback(null, [{ address: '10.0.0.1', family: 4 }]),
     );
     expect(
-      await loadInvoiceLogo('https://logo.example/logo.png', publicBaseUrl),
+      await loadTenantPdfLogo('https://logo.example/logo.png', publicBaseUrl),
     ).toBeNull();
   });
 
   it('revalidates redirect targets and never connects to an internal target', async () => {
     responses = [{ status: 302, location: 'http://127.0.0.1/private' }];
     expect(
-      await loadInvoiceLogo('https://logo.example/logo.png', publicBaseUrl),
+      await loadTenantPdfLogo('https://logo.example/logo.png', publicBaseUrl),
     ).toBeNull();
     expect(httpsGet).toHaveBeenCalledOnce();
     expect(httpGet).not.toHaveBeenCalled();
@@ -153,26 +156,29 @@ describe('invoice PDF logo loading', () => {
   it('rejects oversized downloads and tolerates missing uploads', async () => {
     responses = [{ status: 200, body: Buffer.alloc(5 * 1024 * 1024 + 1) }];
     expect(
-      await loadInvoiceLogo('https://logo.example/huge.png', publicBaseUrl),
+      await loadTenantPdfLogo('https://logo.example/huge.png', publicBaseUrl),
     ).toBeNull();
     expect(
-      await loadInvoiceLogo('/uploads/tenant-logos/missing.png', publicBaseUrl),
+      await loadTenantPdfLogo(
+        '/uploads/tenant-logos/missing.png',
+        publicBaseUrl,
+      ),
     ).toBeNull();
-    expect(await loadInvoiceLogo(null, publicBaseUrl)).toBeNull();
+    expect(await loadTenantPdfLogo(null, publicBaseUrl)).toBeNull();
   });
 });
 
 describe('invoice PNG decoder validation', () => {
   it('accepts a valid transparent image but rejects damaged or excessively large PNGs', () => {
-    expect(invoiceLogoImage(png)).toEqual(png);
-    expect(invoiceLogoImage(Buffer.from('not an image'))).toBeNull();
+    expect(tenantLogoImage(png)).toEqual(png);
+    expect(tenantLogoImage(Buffer.from('not an image'))).toBeNull();
     const huge = Buffer.from(png);
     huge.writeUInt32BE(100_000, 16);
-    expect(invoiceLogoImage(huge)).toBeNull();
-    expect(invoiceLogoImage(png.subarray(0, png.length - 10))).toBeNull();
+    expect(tenantLogoImage(huge)).toBeNull();
+    expect(tenantLogoImage(png.subarray(0, png.length - 10))).toBeNull();
     const corrupt = Buffer.from(png);
     corrupt[44] ^= 255;
-    expect(invoiceLogoImage(corrupt)).toBeNull();
+    expect(tenantLogoImage(corrupt)).toBeNull();
   });
 
   it('rejects valid deflate data containing an invalid PNG row filter before PDFKit decodes it', () => {
@@ -186,7 +192,7 @@ describe('invoice PNG decoder validation', () => {
       chunk,
       png.subarray(-12),
     ]);
-    expect(invoiceLogoImage(invalidFilter)).toBeNull();
+    expect(tenantLogoImage(invalidFilter)).toBeNull();
   });
 
   it('rejects transparency and chunk names that would desynchronize the PNG decoder', () => {
@@ -198,10 +204,10 @@ describe('invoice PNG decoder validation', () => {
       transparency,
       png.subarray(33),
     ]);
-    expect(invoiceLogoImage(redundantAlpha)).toBeNull();
+    expect(tenantLogoImage(redundantAlpha)).toBeNull();
     const invalidChunk = Buffer.from(png);
     invalidChunk[37] |= 0x80;
-    expect(invoiceLogoImage(invalidChunk)).toBeNull();
+    expect(tenantLogoImage(invalidChunk)).toBeNull();
   });
 
   it('rejects JPEG frames with zero dimensions before embedding', () => {
@@ -209,6 +215,6 @@ describe('invoice PNG decoder validation', () => {
       0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0, 1, 0, 0, 1, 1, 0x11, 0, 0xff,
       0xd9,
     ]);
-    expect(invoiceLogoImage(zeroWidth)).toBeNull();
+    expect(tenantLogoImage(zeroWidth)).toBeNull();
   });
 });

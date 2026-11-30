@@ -5,7 +5,7 @@ import appConfig from '../config/app.config.js';
 import { TenantEntity } from '../tenants/entities/tenant.entity.js';
 import { InvoiceStore } from './invoice-store.service.js';
 import { renderInvoice } from './invoice-pdf-layout.js';
-import { loadInvoiceLogo } from './invoice-pdf-logo.js';
+import { loadTenantPdfLogo } from '../common/pdf/tenant-pdf-logo.js';
 
 @Injectable()
 export class InvoicePdfService {
@@ -23,7 +23,7 @@ export class InvoicePdfService {
       where: { id: tenantId },
       select: { primaryColor: true, logoUrl: true },
     });
-    const logo = await loadInvoiceLogo(
+    const logo = await loadTenantPdfLogo(
       tenant.logoUrl,
       this.config.publicBaseUrl,
     );

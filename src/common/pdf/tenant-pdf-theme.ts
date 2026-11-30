@@ -45,7 +45,7 @@ function readableAccent(color: string, backgrounds: string[], minimum: number) {
   return '#000000';
 }
 
-export function invoicePdfColors(input: string) {
+export function tenantPdfColors(input: string) {
   const primary = /^#[0-9a-f]{6}$/i.test(input)
     ? input.toUpperCase()
     : defaultPrimaryColor;

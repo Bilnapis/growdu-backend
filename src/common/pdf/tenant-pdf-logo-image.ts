@@ -1,11 +1,11 @@
 import { inflateSync } from 'node:zlib';
-import { getJpegDimensions } from '../tenants/tenant-logo-storage.service.js';
+import { getJpegDimensions } from '../../tenants/tenant-logo-storage.service.js';
 
-export const maxInvoiceLogoPixels = 4_194_304;
+export const maxTenantLogoPixels = 4_194_304;
 
 // PDFKit decodes transparent/interlaced PNGs asynchronously. Validate their
 // compressed data and scanlines here so decoder errors cannot escape rendering.
-export function invoiceLogoImage(buffer: Buffer | null): Buffer | null {
+export function tenantLogoImage(buffer: Buffer | null): Buffer | null {
   if (!buffer) return null;
   if (
     buffer[0] === 0xff &&
@@ -17,7 +17,7 @@ export function invoiceLogoImage(buffer: Buffer | null): Buffer | null {
     return size &&
       size.width > 0 &&
       size.height > 0 &&
-      size.width * size.height <= maxInvoiceLogoPixels
+      size.width * size.height <= maxTenantLogoPixels
       ? buffer
       : null;
   }
@@ -48,7 +48,7 @@ export function invoiceLogoImage(buffer: Buffer | null): Buffer | null {
       !validDepths.includes(bits) ||
       !width ||
       !height ||
-      width * height > maxInvoiceLogoPixels ||
+      width * height > maxTenantLogoPixels ||
       buffer[26] !== 0 ||
       buffer[27] !== 0 ||
       buffer[28] > 1 ||

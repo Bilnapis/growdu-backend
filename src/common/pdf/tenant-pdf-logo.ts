@@ -4,7 +4,7 @@ import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { join } from 'node:path';
-import { invoiceLogoImage } from './invoice-pdf-logo-image.js';
+import { tenantLogoImage } from './tenant-pdf-logo-image.js';
 
 const maxBytes = 5 * 1024 * 1024;
 const blocked = new BlockList();
@@ -125,7 +125,7 @@ function download(
   });
 }
 
-export async function loadInvoiceLogo(
+export async function loadTenantPdfLogo(
   logoUrl: string | null,
   publicBaseUrl: string,
 ): Promise<Buffer | null> {
@@ -147,7 +147,7 @@ export async function loadInvoiceLogo(
         );
         try {
           if ((await file.stat()).size > maxBytes) return null;
-          return invoiceLogoImage(await file.readFile());
+          return tenantLogoImage(await file.readFile());
         } finally {
           await file.close();
         }
@@ -156,7 +156,7 @@ export async function loadInvoiceLogo(
       }
     }
     if (logoUrl.startsWith('/')) return null;
-    return invoiceLogoImage(await download(url, AbortSignal.timeout(5000)));
+    return tenantLogoImage(await download(url, AbortSignal.timeout(5000)));
   } catch {
     // A missing/unavailable optional logo must not prevent downloading a bill.
     return null;
