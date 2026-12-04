@@ -16,10 +16,13 @@ import { createPaginationMeta } from '../common/dto/pagination-query.dto.js';
 import { ClassSessionEntity } from './entities/class-session.entity.js';
 import { ClassSessionStudentEntity } from './entities/class-session-student.entity.js';
 import { SchedulingOptionsDto } from './dto/scheduling-options.dto.js';
+import { UserRole } from '../users/entities/user.entity.js';
 import {
   SessionOverrideDto,
   SessionQueryDto,
   SessionRecordDto,
+  SessionNotesDto,
+  SessionAttendanceDto,
 } from './dto/session-input.dto.js';
 
 @Injectable()
@@ -263,7 +266,39 @@ export class ClassSessionsService {
       ],
     );
   }
+  async saveNotes(user: AuthenticatedUser, id: string, dto: SessionNotesDto) {
+    await this.db.transaction(async (m) => {
+      await this.lockTenant(m, user.tenantId);
+      const session = await this.require(m, user, id);
+      this.checkVersion(session, dto.version);
+      if (session.status === 'cancelled')
+        throw new ConflictException('Sesi sudah dibatalkan');
+      const before = { topic: session.topic, tutorNote: session.tutorNote };
+      session.topic = dto.topic;
+      session.tutorNote = dto.tutorNote?.trim() || null;
+      session.version += 1;
+      await m.save(session);
+      await this.audit(m, session, user.id, 'notes', before, {
+        topic: session.topic,
+        tutorNote: session.tutorNote,
+      });
+    });
+    return this.detail(user, id);
+  }
   async record(user: AuthenticatedUser, id: string, dto: SessionRecordDto) {
+    return this.persistRecord(user, id, dto, dto);
+  }
+  async saveAttendance(user: AuthenticatedUser, id: string, dto: SessionAttendanceDto) {
+    if (user.role !== UserRole.Owner && user.role !== UserRole.Operator)
+      throw new ForbiddenException('Hanya admin yang dapat menyimpan presensi tanpa materi');
+    return this.persistRecord(user, id, dto);
+  }
+  private async persistRecord(
+    user: AuthenticatedUser,
+    id: string,
+    dto: SessionAttendanceDto,
+    notes?: Pick<SessionRecordDto, 'topic' | 'tutorNote'>,
+  ) {
     await this.db.transaction(async (m) => {
       await this.lockTenant(m, user.tenantId);
       const s = await this.require(m, user, id);
@@ -293,15 +328,17 @@ export class ClassSessionsService {
         student.status = record.status;
         student.note = record.note?.trim() || null;
       }
-      s.topic = dto.topic;
-      s.tutorNote = dto.tutorNote?.trim() || null;
+      if (notes) {
+        s.topic = notes.topic;
+        s.tutorNote = notes.tutorNote?.trim() || null;
+      }
       s.status = 'completed';
       s.completedAt = s.completedAt ?? new Date();
       s.completedBy = s.completedBy ?? user.id;
       s.version += 1;
       await m.save(roster);
       await m.save(s);
-      await this.audit(m, s, user.id, 'record', before, {
+      await this.audit(m, s, user.id, notes ? 'record' : 'attendance', before, {
         session: s,
         students: roster,
       });

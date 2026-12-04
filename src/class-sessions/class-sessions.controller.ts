@@ -40,6 +40,8 @@ import {
   SessionOverrideDto,
   SessionQueryDto,
   SessionRecordDto,
+  SessionNotesDto,
+  SessionAttendanceDto,
 } from './dto/session-input.dto.js';
 
 @ApiTags('Class sessions')
@@ -95,6 +97,29 @@ export class ClassSessionsController {
     @Body() dto: SessionOverrideDto,
   ) {
     return this.service.override(user, id, dto);
+  }
+  @Patch(':id/notes')
+  @ApiOperation({ summary: 'Update session topic and tutor notes without changing attendance or completion status' })
+  @ApiConflictResponse({ description: 'Version mismatch, locked or cancelled session' })
+  @ApiOkResponse({ type: SessionResponseDto })
+  saveNotes(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SessionNotesDto,
+  ) {
+    return this.service.saveNotes(user, id, dto);
+  }
+  @Patch(':id/attendance')
+  @Roles(UserRole.Owner, UserRole.Operator)
+  @ApiOperation({ summary: 'Save complete attendance as an administrator without requiring or changing session notes' })
+  @ApiConflictResponse({ description: 'Version mismatch, locked or cancelled session' })
+  @ApiOkResponse({ type: SessionResponseDto })
+  saveAttendance(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SessionAttendanceDto,
+  ) {
+    return this.service.saveAttendance(user, id, dto);
   }
   @Put(':id/record')
   @ApiConflictResponse({ description: 'Version mismatch or locked session' })

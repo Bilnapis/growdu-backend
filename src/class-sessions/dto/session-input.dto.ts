@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Type, Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -102,6 +102,15 @@ export class SessionRecordDto {
   @MaxLength(10000)
   tutorNote?: string;
 }
+export class SessionNotesDto extends OmitType(SessionRecordDto, [
+  'attendance',
+] as const) {}
+
+export class SessionAttendanceDto extends OmitType(SessionRecordDto, [
+  'topic',
+  'tutorNote',
+] as const) {}
+
 export class SessionOverrideDto {
   @ApiProperty() @IsInt() @Min(1) version: number;
   @ApiProperty()
