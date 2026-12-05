@@ -6,6 +6,10 @@ Untuk deployment Docker production (backend, frontend/Caddy, MySQL, dan HTTPS),
 ikuti [docs/deploy-docker.md](docs/deploy-docker.md). Konfigurasinya berada di
 `compose.production.yaml`; isi `.env.docker` dari `.env.docker.example`.
 
+Untuk VPS test `growdu.my.id` dan production `growdu.id`, gunakan konfigurasi
+terpisah sesuai [docs/environments.md](docs/environments.md): `.env.test` pada
+VPS test dan `.env.production` pada VPS production.
+
 Panduan deployment backend dan frontend ke VPS tersedia di
 [docs/deploy-vps.md](docs/deploy-vps.md), termasuk Nginx, HTTPS, systemd, migrasi,
 penyimpanan file, backup, dan deploy ulang.
@@ -372,3 +376,8 @@ REST API berada di `/api/v1/learning-reports`; kontrak lengkap tersedia di Swagg
 Jalankan `npm run migration:run` sebelum backend baru dinyalakan. Verifikasi
 migration naik/turun/naik pada database sementara:
 `npm run migration:verify:learning-reports`.
+
+## Notifikasi tentor
+
+Pengingat H-1 jam, inbox tentor, Web Push, konfigurasi dan verifikasi tersedia di
+[docs/notifications.md](docs/notifications.md). Fitur default nonaktif.

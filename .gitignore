@@ -11,6 +11,8 @@ coverage/
 .env.*
 !.env.example
 !.env.docker.example
+!.env.test.example
+!.env.production.example
 backups/
 
 # caches and logs

@@ -2,6 +2,7 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('class_sessions')
 @Index(['tenantId', 'sessionDate'])
+@Index('IDX_session_reminder_window', ['status', 'sessionDate', 'startTime', 'id'])
 @Index('UQ_sessions_tenant_id', ['tenantId', 'id'], { unique: true })
 export class ClassSessionEntity {
   @PrimaryGeneratedColumn('uuid') id: string;

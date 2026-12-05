@@ -6,6 +6,7 @@ melalui Caddy. Build dilakukan di VPS. Tidak perlu memasang Node.js, MySQL,
 Nginx, atau Certbot pada host.
 
 Panduan ini disiapkan untuk IP publik VPS **`139.190.107.136`**, tanpa domain.
+Untuk beralih ke domain **`growdu.my.id`**, lihat bagian 8.
 Pastikan IP tersebut tetap terpasang pada VPS. Buka port SSH, TCP 80/443, dan
 opsional UDP 443 pada firewall penyedia. Izinkan koneksi keluar HTTPS untuk
 menghubungi layanan sertifikat. Port 3000/3306 tidak dipublikasikan. Jangan
@@ -421,14 +422,41 @@ Sebelum merilis source, jalankan lint/test/build backend dan typecheck/lint/buil
 frontend sesuai `AGENTS.md`. Smoke test Docker memerlukan Docker Engine yang
 aktif; pemeriksaan TypeScript saja tidak membuktikan container dapat berjalan.
 
-## 8. Beralih ke domain setelah tersedia
+## 8. Beralih ke domain growdu.my.id
 
-Arahkan DNS A domain ke `139.190.107.136`, lalu ganti `APP_DOMAIN` dengan domain
-tanpa protokol atau path. Hapus blok `tls` khusus `shortlived` pada Caddyfile
-untuk kembali ke issuer domain bawaan; `default_sni {$APP_DOMAIN}` dapat
+Pada penyedia DNS yang menjadi nameserver aktif `growdu.my.id`, atur record
+berikut. Cocokkan IP dengan yang ditampilkan pada portal Biznet Gio:
+
+| Type | Name | Value             | TTL          |
+| ---- | ---- | ----------------- | ------------ |
+| A    | `@`  | `139.190.107.136` | Auto/default |
+
+Di MyDomaiNesia, buka domain `growdu.my.id` lalu DNS Management. Jika nameserver
+menggunakan penyedia lain, ubah record di penyedia tersebut. Pertahankan record
+email/MX dan gunakan AAAA hanya jika IPv6 VPS sudah berfungsi.
+
+Setelah image frontend domain siap, ubah hostname aplikasi pada `.env.docker`
+di VPS sesuai urutan rilis pada panduan update domain di bawah:
+
+```dotenv
+APP_DOMAIN=growdu.my.id
+```
+
+Saat menyiapkan image frontend domain, hapus blok `tls` khusus `shortlived`
+pada Caddyfile untuk kembali ke issuer domain bawaan; `default_sni {$APP_DOMAIN}` dapat
 dipertahankan. Ikuti proses update pada langkah 6, termasuk rebuild frontend
 dan penerapan ulang environment backend. Pertahankan nama project Compose,
 database, secret, serta seluruh volume agar data tetap tersedia.
+
+Untuk VPS dengan RAM sekitar 1 GB, build image di Mac seperti
+[panduan update domain](./update-vps.md#11-memasang-domain-pada-instalasi-yang-sudah-berjalan),
+lalu transfer image ke VPS. Periksa domain setelah penerapan:
+
+```bash
+nslookup growdu.my.id
+curl --head https://growdu.my.id
+curl --fail --show-error https://growdu.my.id/api/v1
+```
 
 Login kembali pada host baru dan periksa logo/tautan yang tersimpan dengan URL
 IP absolut. Unggah ulang atau perbarui URL logo melalui pengaturan jika masih

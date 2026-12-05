@@ -1,4 +1,5 @@
 import Joi from 'joi';
+import { createECDH } from 'node:crypto';
 
 const adminCredentialPresence = {
   is: true,
@@ -8,7 +9,39 @@ const adminCredentialPresence = {
   otherwise: Joi.optional().allow(''),
 };
 
+// Joi conditional branches use the schema key `then`, not Promise callbacks.
+/* oxlint-disable unicorn/no-thenable */
 export const environmentValidationSchema = Joi.object({
+  NOTIFICATIONS_ENABLED: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
+  PUSH_NOTIFICATIONS_ENABLED: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false)
+    .when('NOTIFICATIONS_ENABLED', { is: false, then: Joi.valid(false) }),
+  PUSH_VAPID_PUBLIC_KEY: Joi.string()
+    .pattern(/^[A-Za-z0-9_-]{87}=?$/)
+    .when('PUSH_NOTIFICATIONS_ENABLED', {
+      is: true,
+      then: Joi.required(),
+      otherwise: Joi.optional().allow(''),
+    }),
+  PUSH_VAPID_PRIVATE_KEY: Joi.string()
+    .pattern(/^[A-Za-z0-9_-]{43}=?$/)
+    .when('PUSH_NOTIFICATIONS_ENABLED', {
+      is: true,
+      then: Joi.required(),
+      otherwise: Joi.optional().allow(''),
+    }),
+  PUSH_VAPID_SUBJECT: Joi.string()
+    .uri({ scheme: ['https', 'mailto'] })
+    .when('PUSH_NOTIFICATIONS_ENABLED', {
+      is: true,
+      then: Joi.required(),
+      otherwise: Joi.optional().allow(''),
+    }),
   LEARNING_REPORT_AUTOMATION_ENABLED: Joi.boolean()
     .truthy('true')
     .falsy('false')
@@ -84,4 +117,24 @@ export const environmentValidationSchema = Joi.object({
     .falsy('false')
     .default(false),
   FRONTEND_ORIGINS: Joi.string().trim().default('http://localhost:5174'),
-});
+}).custom((value: Record<string, unknown>, helpers) => {
+  if (!value.PUSH_NOTIFICATIONS_ENABLED) return value;
+  try {
+    if (
+      typeof value.PUSH_VAPID_PRIVATE_KEY !== 'string' ||
+      typeof value.PUSH_VAPID_PUBLIC_KEY !== 'string'
+    )
+      return helpers.error('any.invalid');
+    const pair = createECDH('prime256v1');
+    pair.setPrivateKey(Buffer.from(value.PUSH_VAPID_PRIVATE_KEY, 'base64url'));
+    if (
+      !pair
+        .getPublicKey()
+        .equals(Buffer.from(value.PUSH_VAPID_PUBLIC_KEY, 'base64url'))
+    )
+      return helpers.error('any.invalid');
+  } catch {
+    return helpers.error('any.invalid');
+  }
+  return value;
+}, 'VAPID key pair validation');

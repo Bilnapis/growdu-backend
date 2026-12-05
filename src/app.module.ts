@@ -1,3 +1,5 @@
+import notificationsConfig from './config/notifications.config.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { Module } from '@nestjs/common';
 import { ReportsModule } from './learning-reports/reports.module.js';
 import { InvoicesModule } from './invoices/invoices.module.js';
@@ -31,7 +33,13 @@ import { UsersModule } from './users/users.module.js';
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,
-      load: [adminConfig, appConfig, authConfig, databaseConfig],
+      load: [
+        adminConfig,
+        appConfig,
+        authConfig,
+        databaseConfig,
+        notificationsConfig,
+      ],
       validationSchema: environmentValidationSchema,
     }),
     TypeOrmModule.forRootAsync({
@@ -53,6 +61,7 @@ import { UsersModule } from './users/users.module.js';
       }),
     }),
     AuthModule,
+    NotificationsModule,
     ReportsModule,
     AnnouncementsModule,
     OwnersModule,
