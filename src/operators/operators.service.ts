@@ -18,6 +18,7 @@ import {
   CreateOperatorDto,
   OperatorsQueryDto,
   UpdateOperatorDto,
+  UpdateOperatorProfileDto,
 } from './dto/operator-input.dto.js';
 import { OperatorResponseDto } from './dto/operator-response.dto.js';
 import { OperatorEntity } from './entities/operator.entity.js';
@@ -32,6 +33,28 @@ export class OperatorsService {
     private readonly passwordHashService: PasswordHashService,
     private readonly dataSource: DataSource,
   ) {}
+
+  async findMe(userId: string, tenantId: string): Promise<OperatorResponseDto> {
+    const operator = await this.operatorsRepository.findByUserId(
+      userId,
+      tenantId,
+    );
+    if (!operator) throw new NotFoundException('Operator not found');
+    return OperatorResponseDto.fromEntity(operator);
+  }
+
+  async updateMe(
+    userId: string,
+    tenantId: string,
+    dto: UpdateOperatorProfileDto,
+  ): Promise<OperatorResponseDto> {
+    const operator = await this.findMe(userId, tenantId);
+    return this.updateEntity(tenantId, operator.id, {
+      name: dto.name,
+      phoneNumber: dto.phoneNumber,
+      email: dto.email,
+    });
+  }
 
   async findAll(
     ownerUserId: string,
@@ -111,6 +134,14 @@ export class OperatorsService {
     dto: UpdateOperatorDto,
   ): Promise<OperatorResponseDto> {
     await this.ownersService.assertOwnsTenant(ownerUserId, tenantId);
+    return this.updateEntity(tenantId, id, dto);
+  }
+
+  private async updateEntity(
+    tenantId: string,
+    id: string,
+    dto: UpdateOperatorDto,
+  ): Promise<OperatorResponseDto> {
     try {
       return await this.dataSource.transaction(async (manager) => {
         const operator = await manager.findOne(OperatorEntity, {

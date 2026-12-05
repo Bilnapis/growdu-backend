@@ -4,6 +4,7 @@ import { SecurityModule } from '../common/security/security.module.js';
 import { OwnersModule } from '../owners/owners.module.js';
 import { UserEntity } from '../users/entities/user.entity.js';
 import { OperatorsController } from './operators.controller.js';
+import { OperatorProfileController } from './operator-profile.controller.js';
 import { OperatorsService } from './operators.service.js';
 import { OperatorEntity } from './entities/operator.entity.js';
 import { OperatorsRepository } from './repositories/operators.repository.js';
@@ -14,7 +15,7 @@ import { OperatorsRepository } from './repositories/operators.repository.js';
     OwnersModule,
     SecurityModule,
   ],
-  controllers: [OperatorsController],
+  controllers: [OperatorsController, OperatorProfileController],
   providers: [OperatorsRepository, OperatorsService],
 })
 export class OperatorsModule {}

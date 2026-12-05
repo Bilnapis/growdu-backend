@@ -18,6 +18,16 @@ export class OperatorsRepository {
     });
   }
 
+  findByUserId(
+    userId: string,
+    tenantId: string,
+  ): Promise<OperatorEntity | null> {
+    return this.repository.findOne({
+      where: { userId, tenantId },
+      relations: { user: true },
+    });
+  }
+
   async findPage(
     tenantId: string,
     query: OperatorsQueryDto,

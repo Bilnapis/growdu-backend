@@ -15,6 +15,15 @@ const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class UpdateOwnerDto {
+  @ApiPropertyOptional({ format: 'email', maxLength: 150 })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @IsEmail()
+  @MaxLength(150)
+  email?: string;
+
   @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
   @IsOptional()
   @Transform(trim)

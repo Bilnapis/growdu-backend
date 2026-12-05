@@ -1,10 +1,12 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { isDuplicateEntryError } from '../common/database/database-error.util.js';
 import { EntityStatus } from '../common/enums/entity-status.enum.js';
 import { TenantResponseDto } from '../tenants/dto/tenant-response.dto.js';
 import { TenantEntity } from '../tenants/entities/tenant.entity.js';
@@ -19,6 +21,7 @@ export class OwnersService {
     private readonly ownersRepository: Repository<OwnerEntity>,
     @InjectRepository(TenantEntity)
     private readonly tenantsRepository: Repository<TenantEntity>,
+    private readonly dataSource: DataSource,
   ) {}
 
   async findMe(userId: string): Promise<OwnerResponseDto> {
@@ -29,10 +32,27 @@ export class OwnersService {
     userId: string,
     dto: UpdateOwnerDto,
   ): Promise<OwnerResponseDto> {
-    const owner = await this.findEntityByUserId(userId);
-    if (dto.name !== undefined) owner.name = dto.name;
-    if (dto.phoneNumber !== undefined) owner.phoneNumber = dto.phoneNumber;
-    return OwnerResponseDto.fromEntity(await this.ownersRepository.save(owner));
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const owner = await this.findEntityByUserId(
+          userId,
+          manager.getRepository(OwnerEntity),
+          true,
+        );
+        if (dto.name !== undefined) owner.name = dto.name;
+        if (dto.phoneNumber !== undefined) owner.phoneNumber = dto.phoneNumber;
+        if (dto.email !== undefined) {
+          owner.user.email = dto.email;
+          await manager.save(owner.user);
+        }
+        return OwnerResponseDto.fromEntity(await manager.save(owner));
+      });
+    } catch (error: unknown) {
+      if (isDuplicateEntryError(error)) {
+        throw new ConflictException('Email is already registered');
+      }
+      throw error;
+    }
   }
 
   async findMyTenants(userId: string): Promise<TenantResponseDto[]> {
@@ -77,8 +97,16 @@ export class OwnersService {
     return owner;
   }
 
-  private async findEntityByUserId(userId: string): Promise<OwnerEntity> {
-    const owner = await this.ownersRepository.findOne({ where: { userId } });
+  private async findEntityByUserId(
+    userId: string,
+    repository = this.ownersRepository,
+    lock = false,
+  ): Promise<OwnerEntity> {
+    const owner = await repository.findOne({
+      where: { userId },
+      relations: { user: true },
+      ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    });
     if (!owner) {
       throw new NotFoundException('Owner profile not found');
     }

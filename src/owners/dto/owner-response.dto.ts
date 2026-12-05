@@ -15,6 +15,9 @@ export class OwnerResponseDto {
   @ApiProperty()
   phoneNumber: string;
 
+  @ApiProperty({ format: 'email' })
+  email: string;
+
   @ApiProperty({ enum: EntityStatus })
   status: EntityStatus;
 
@@ -30,6 +33,7 @@ export class OwnerResponseDto {
       userId: entity.userId,
       name: entity.name,
       phoneNumber: entity.phoneNumber,
+      email: entity.user.email,
       status: entity.status,
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,

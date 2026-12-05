@@ -11,7 +11,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { EntityStatus } from '../../common/enums/entity-status.enum.js';
 import { OperatorMenu } from '../menu-permissions.js';
@@ -139,3 +139,9 @@ export class OperatorsQueryDto extends PaginationQueryDto {
   @IsEnum(EntityStatus)
   status?: EntityStatus;
 }
+
+export class UpdateOperatorProfileDto extends PickType(UpdateOperatorDto, [
+  'name',
+  'phoneNumber',
+  'email',
+] as const) {}
