@@ -1,48 +1,64 @@
 # Panduan update GrowDu di VPS
 
-Panduan operasional berdasarkan deployment yang berhasil pada **30 November
-2026**. Gunakan untuk memperbarui instalasi Docker yang sudah berjalan.
-Untuk instalasi pertama, lihat [deploy-docker.md](./deploy-docker.md).
+Panduan operasional setelah pemisahan environment pada **5 Desember 2026**.
+Gunakan untuk memperbarui instalasi Docker test atau production yang sudah
+berjalan. Untuk instalasi pertama, lihat [deploy-docker.md](./deploy-docker.md).
+Penjelasan pemisahan konfigurasi tersedia di [environments.md](./environments.md).
 
 **Alur utama:** ambil Git terbaru → build image di Mac → kirim ke VPS →
 verifikasi checksum → backup konfigurasi → ganti container → verifikasi aplikasi.
 
 ## 1. Setup yang digunakan
 
-| Item               | Nilai                                          |
-| ------------------ | ---------------------------------------------- |
-| IP / host publik   | `139.190.107.136`                              |
-| Akun SSH           | `abillionaire`                                 |
-| SSH key di Mac     | `/Users/noreinovasi/Projects/abillionaire.pem` |
-| Workspace di Mac   | `/Users/noreinovasi/Projects/GrowDu`           |
-| Workspace di VPS   | `/home/abillionaire/GrowDu`                    |
-| Branch aplikasi    | `dev`                                          |
-| Compose project    | `growdu-production`                            |
-| Compose file       | `growdu-backend/compose.production.yaml`       |
-| Environment VPS    | `growdu-backend/.env.docker`                   |
-| Frontend / API     | `https://139.190.107.136` / `/api/v1`          |
-| Platform image VPS | `linux/amd64` (`uname -m`: `x86_64`)           |
-| Kapasitas VPS      | RAM sekitar 1 GB, 1 core, swap 1 GB            |
-| Backup VPS         | `~/growdu-release-backups/`                    |
+| Item                 | Test server                   | Production                    |
+| -------------------- | ----------------------------- | ----------------------------- |
+| Domain               | `growdu.my.id`                | `growdu.id`                   |
+| IP publik / SSH      | `139.190.107.136`             | `103.196.154.207`             |
+| Akun SSH             | `abillionaire`                | `growdu`                      |
+| SSH key di Mac       | `~/Projects/abillionaire.pem` | `~/Projects/growdu.pem`       |
+| Workspace VPS        | `/home/abillionaire/GrowDu`   | `/home/growdu/GrowDu`         |
+| Environment utama    | `.env.test`                   | `.env.production`             |
+| Alias `.env.docker`  | Menunjuk ke `.env.test`       | Menunjuk ke `.env.production` |
+| Panel platform admin | `https://growdu.my.id/admin`  | `https://growdu.id/admin`     |
+| API                  | `https://growdu.my.id/api/v1` | `https://growdu.id/api/v1`    |
+| Kapasitas RAM        | Sekitar 1 GB                  | Sekitar 4 GB                  |
 
-Sesuaikan nilai tersebut jika akun, lokasi project, IP, atau domain berubah.
-Backend dan frontend adalah **dua repository Git terpisah**.
+Workspace Mac tetap `~/Projects/GrowDu`, dengan dua repository Git terpisah.
+Compose file adalah `growdu-backend/compose.production.yaml`, platform image
+`linux/amd64`, dan backup disimpan di `~/growdu-release-backups/` pada VPS tujuan.
+
+Kedua VPS mempertahankan Compose project **`growdu-production`** agar tetap
+memakai volume yang sudah ada. Nama project dan database yang sama pada dua VPS
+tidak membagi data. Jangan menambahkan `-p growdu-test` pada instalasi aktif.
+Keduanya memakai `NODE_ENV=production` untuk keamanan runtime server publik.
+
+Database, uploads, dokumen privat, sertifikat, dan secret terpisah. Email platform
+admin adalah `admin@email.com` pada kedua lingkungan, dengan password berbeda
+sesuai pengaturan masing-masing. Password tidak dicantumkan dalam dokumentasi.
+Mengubah `PLATFORM_ADMIN_PASSWORD` di file env tidak mengganti password akun yang
+sudah tersimpan di database.
+
+Uji rilis di test terlebih dahulu. Catat commit yang lulus, kemudian gunakan
+**commit yang sama** untuk production. Frontend tetap dibangun ulang untuk domain
+production; jangan memakai image frontend test karena URL API tertanam saat build.
 
 ### Mengapa build di Mac?
 
-Build paralel di VPS ini pernah membuat server tidak responsif dan memutus SSH.
+Build paralel di VPS test pernah membuat server tidak responsif dan memutus SSH.
 Build dilakukan di Docker Desktop Mac; VPS hanya memuat dan menjalankan image.
 Mac memakai ARM64, sehingga selalu gunakan `--platform linux/amd64`.
 
 ### Bedakan terminal Mac dan VPS
 
 - Mac: prompt seperti `noreinovasi@… Projects %`.
-- VPS: prompt seperti `abillionaire@Abillionaire:~$`.
+- VPS test: prompt seperti `abillionaire@Abillionaire:~$`.
+- VPS production: prompt seperti `growdu@GrowDu:~$`.
 - Bar hijau di bawah terminal menandakan sesi **tmux**.
 
 Jalankan `scp` pengiriman image dari **Mac**, bukan dari dalam SSH VPS.
 Buka tab Mac kedua dengan **Cmd+T** jika tab pertama sedang dipakai untuk SSH.
-Jangan menyalin `.env.docker`, private key, atau password ke Git.
+Jangan menyalin file env aktual, private key, atau password ke Git maupun ke VPS
+lingkungan lain. File env aktual tetap di VPS, dengan permission `600`.
 
 ## 2. Pilih jenis update
 
@@ -57,12 +73,20 @@ baru; jangan menimpa tag image rilis lama.
 
 ## 3. Periksa VPS dan buka tmux — terminal VPS
 
-Dari **Mac**, login:
+Dari **Mac**, pilih satu VPS. Test:
 
 ```bash
 ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
-  -i /Users/noreinovasi/Projects/abillionaire.pem \
+  -i "$HOME/Projects/abillionaire.pem" \
   abillionaire@139.190.107.136
+```
+
+Production:
+
+```bash
+ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+  -i "$HOME/Projects/growdu.pem" \
+  growdu@103.196.154.207
 ```
 
 Di **VPS**, periksa kondisi awal:
@@ -72,8 +96,12 @@ docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
 free -h
 swapon --show
 df -h /
-git -C "$HOME/GrowDu/growdu-frontend" status --short --branch
-git -C "$HOME/GrowDu/growdu-frontend" diff -- docker/Caddyfile
+for GROWDU_REPOSITORY in "$HOME/GrowDu/growdu-backend" "$HOME/GrowDu/growdu-frontend"; do
+  if git -C "$GROWDU_REPOSITORY" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$GROWDU_REPOSITORY" status --short --branch
+    git -C "$GROWDU_REPOSITORY" diff --stat
+  fi
+done
 ```
 
 Ketiga container utama harus sehat. Jika ada perubahan lokal selain penyesuaian
@@ -93,6 +121,51 @@ tmux new-session -A -s growdu-update
 - Jika `tmux` tidak tersedia, siapkan tmux terlebih dahulu sebelum tahap pergantian container.
 
 Biarkan tab VPS ini terbuka. Tahap berikut dijalankan di **tab Mac yang berbeda**.
+
+### Pilih konfigurasi di dalam tmux VPS
+
+Jalankan blok berikut **sesudah masuk tmux**, lalu ulangi jika membuka shell VPS
+baru. Variabel dan fungsi ini dipakai lagi pada bagian 7, 9, 10, dan 12.
+
+```bash
+set -eu
+set -o pipefail
+case "$(id -un)" in
+  abillionaire)
+    GROWDU_ENVIRONMENT=test
+    GROWDU_ENV_FILE=.env.test
+    GROWDU_PUBLIC_HOST=growdu.my.id
+    ;;
+  growdu)
+    GROWDU_ENVIRONMENT=production
+    GROWDU_ENV_FILE=.env.production
+    GROWDU_PUBLIC_HOST=growdu.id
+    ;;
+  *) printf 'Akun SSH tidak dikenal; periksa VPS tujuan.\n'; exit 1 ;;
+esac
+GROWDU_BACKEND_DIR="$HOME/GrowDu/growdu-backend"
+export GROWDU_ENVIRONMENT GROWDU_ENV_FILE GROWDU_PUBLIC_HOST GROWDU_BACKEND_DIR
+unset APP_DOMAIN GROWDU_IMAGE_TAG COMPOSE_PROJECT_NAME
+cd "$GROWDU_BACKEND_DIR"
+test -s "$GROWDU_ENV_FILE"
+test "$(readlink .env.docker)" = "$GROWDU_ENV_FILE"
+test "$(sed -n 's/^APP_DOMAIN=//p' "$GROWDU_ENV_FILE")" = "$GROWDU_PUBLIC_HOST"
+dc() {
+  docker compose --env-file "$GROWDU_BACKEND_DIR/$GROWDU_ENV_FILE" \
+    -f "$GROWDU_BACKEND_DIR/compose.production.yaml" "$@"
+}
+dc config --quiet
+printf 'Tujuan: %s | Domain: %s | Env: %s\n' \
+  "$GROWDU_ENVIRONMENT" "$GROWDU_PUBLIC_HOST" "$GROWDU_ENV_FILE"
+dc ps
+```
+
+Blok berhenti jika pemeriksaan gagal. Jika domain atau alias berbeda, selesaikan
+perbedaan konfigurasi terlebih dahulu. Edit file utama
+`.env.test` atau `.env.production` secara langsung. `sed -i .env.docker` dapat
+mengganti symlink menjadi file biasa sehingga alias tidak lagi mengikuti file utama.
+Production memakai file rilis tanpa checkout Git; prosedur berikut tidak
+membutuhkan Git di VPS. Commit dicatat di manifest rilis dari Mac.
 
 ## 4. Siapkan source dan folder rilis — terminal Mac
 
@@ -115,10 +188,23 @@ set -o pipefail
 umask 077
 
 GROWDU_WORKSPACE="$HOME/Projects/GrowDu"
-GROWDU_SSH_KEY="$HOME/Projects/abillionaire.pem"
-GROWDU_SSH_TARGET=abillionaire@139.190.107.136
-GROWDU_PUBLIC_HOST=139.190.107.136
-GROWDU_RELEASE_TAG="release-$(date -u +%Y%m%dT%H%M%SZ)"
+GROWDU_ENVIRONMENT=test # Ubah menjadi production untuk rilis production.
+case "$GROWDU_ENVIRONMENT" in
+  test)
+    GROWDU_SSH_KEY="$HOME/Projects/abillionaire.pem"
+    GROWDU_SSH_TARGET=abillionaire@139.190.107.136
+    GROWDU_PUBLIC_HOST=growdu.my.id
+    GROWDU_ENV_FILE=.env.test
+    ;;
+  production)
+    GROWDU_SSH_KEY="$HOME/Projects/growdu.pem"
+    GROWDU_SSH_TARGET=growdu@103.196.154.207
+    GROWDU_PUBLIC_HOST=growdu.id
+    GROWDU_ENV_FILE=.env.production
+    ;;
+  *) printf 'Environment harus test atau production.\n'; exit 1 ;;
+esac
+GROWDU_RELEASE_TAG="$GROWDU_ENVIRONMENT-$(date -u +%Y%m%dT%H%M%SZ)"
 GROWDU_RELEASE_DIR="$HOME/growdu-releases/$GROWDU_RELEASE_TAG"
 GROWDU_BUILD_CONTEXT=$(mktemp -d /tmp/growdu-frontend-build.XXXXXX)
 
@@ -131,26 +217,22 @@ sshvps() {
 cd "$GROWDU_WORKSPACE/growdu-frontend"
 test -z "$(git status --porcelain)"
 git fetch origin
-git switch dev
-git merge --ff-only origin/dev
-test "$(git rev-parse HEAD)" = "$(git rev-parse origin/dev)"
+# Isi ref yang ditinjau; untuk production gunakan commit yang sudah lulus di test.
+GROWDU_FRONTEND_REF=GANTI_DENGAN_COMMIT_FRONTEND
+git switch --detach "$GROWDU_FRONTEND_REF"
 GROWDU_FRONTEND_COMMIT=$(git rev-parse HEAD)
 
-GROWDU_OLD_FRONTEND_COMMIT=$(sshvps \
-  'git -C /home/abillionaire/GrowDu/growdu-frontend rev-parse HEAD')
-
-# Berhenti jika versi Git baru juga mengubah Caddyfile.
-git diff --exit-code "$GROWDU_OLD_FRONTEND_COMMIT" \
-  "$GROWDU_FRONTEND_COMMIT" -- docker/Caddyfile
+sshvps "cd GrowDu/growdu-backend && test -s '$GROWDU_ENV_FILE' && \
+  grep -qx 'APP_DOMAIN=$GROWDU_PUBLIC_HOST' '$GROWDU_ENV_FILE'"
 
 git archive HEAD | tar -x -C "$GROWDU_BUILD_CONTEXT"
 sshvps 'docker exec growdu-production-frontend-1 cat /etc/caddy/Caddyfile' \
   > "$GROWDU_BUILD_CONTEXT/docker/Caddyfile"
-test "$(shasum -a 256 "$GROWDU_BUILD_CONTEXT/docker/Caddyfile" | awk '{print $1}')" = \
-  "$(sshvps 'sha256sum /home/abillionaire/GrowDu/growdu-frontend/docker/Caddyfile' | awk '{print $1}')"
 
 mkdir -p "$GROWDU_RELEASE_DIR"
 printf '%s\n' "$GROWDU_RELEASE_TAG" > "$GROWDU_RELEASE_DIR/release-tag.txt"
+printf '%s\n' "$GROWDU_ENVIRONMENT" > "$GROWDU_RELEASE_DIR/environment.txt"
+printf '%s\n' "$GROWDU_PUBLIC_HOST" > "$GROWDU_RELEASE_DIR/public-host.txt"
 printf '%s\n' "$GROWDU_FRONTEND_COMMIT" > "$GROWDU_RELEASE_DIR/frontend-commit.txt"
 shasum -a 256 "$GROWDU_BUILD_CONTEXT/docker/Caddyfile" \
   | awk '{print $1}' > "$GROWDU_RELEASE_DIR/caddy-sha256.txt"
@@ -162,17 +244,20 @@ Catat tag rilis yang dicetak. **Jangan membuat tag baru lagi saat meneruskan
 rilis yang sama**, termasuk setelah SSH terputus.
 
 Jika pemeriksaan working tree gagal, commit/simpan perubahan lokal terlebih dahulu.
-Jika fast-forward gagal, periksa perbedaan branch; jangan melakukan force/reset.
-Jika pemeriksaan Caddyfile menampilkan perubahan, gabungkan konfigurasi terbaru
-dengan penyesuaian HTTPS VPS secara manual dan tinjau sebelum build.
+Jika commit belum tersedia, periksa hasil fetch dan ref yang dipilih; jangan
+melakukan force/reset. Untuk perubahan Caddyfile, gabungkan konfigurasi terbaru
+dengan konfigurasi HTTPS VPS secara manual dan tinjau sebelum build.
 
 ### Konfigurasi HTTPS yang harus dipertahankan
 
-Instalasi IP ini memakai penyesuaian Caddy `default_sni` serta issuer ACME dengan
-profil `shortlived`. Caddyfile repository mungkin belum memiliki penyesuaian VPS.
-Karena itu, blok di atas mengambil Caddyfile dari **container frontend aktif** ke **folder
-build sementara**, tanpa mengubah working tree Mac. Hash file source VPS juga
-harus sama dengan file di container; jika berbeda, tinjau perubahan yang belum dirilis dahulu.
+Kedua lingkungan memakai sertifikat domain otomatis Caddy. URL IP lama tidak
+dipakai untuk login atau request API. Blok di atas mengambil Caddyfile dari
+**container frontend aktif pada VPS tujuan** ke folder build sementara.
+Cara ini juga berlaku pada VPS production yang tidak menyimpan source frontend.
+
+Jalur frontend rutin mempertahankan konfigurasi Caddy aktif. Jika commit baru
+mengubah `docker/Caddyfile`, tinjau dan siapkan rilis konfigurasi sesuai bagian 10;
+jangan menganggap perubahan file tersebut ikut diterapkan oleh blok rutin ini.
 
 Periksa bahwa `GROWDU_PUBLIC_HOST` sama dengan `APP_DOMAIN` di environment VPS.
 Jika host berubah, sesuaikan konfigurasi backend/Caddy dan build ulang frontend;
@@ -214,7 +299,7 @@ cd "$GROWDU_RELEASE_DIR"
 docker image save --platform linux/amd64 "growdu-frontend:$GROWDU_RELEASE_TAG" \
   | gzip -1 > images.tar.gz
 gzip -t images.tar.gz
-shasum -a 256 images.tar.gz release-tag.txt *-commit.txt \
+shasum -a 256 images.tar.gz release-tag.txt environment.txt public-host.txt *-commit.txt \
   caddy-sha256.txt > SHA256SUMS
 ls -lh images.tar.gz
 ```
@@ -234,11 +319,13 @@ Masih pada tab Mac yang memiliki variabel langkah 4:
 
 ```bash
 sshvps "umask 077
-mkdir -p /home/abillionaire/growdu-release-inbox/$GROWDU_RELEASE_TAG"
+mkdir -p growdu-release-inbox/$GROWDU_RELEASE_TAG"
 
 scp -o ServerAliveInterval=30 -i "$GROWDU_SSH_KEY" \
   "$GROWDU_RELEASE_DIR/images.tar.gz" \
   "$GROWDU_RELEASE_DIR/release-tag.txt" \
+  "$GROWDU_RELEASE_DIR/environment.txt" \
+  "$GROWDU_RELEASE_DIR/public-host.txt" \
   "$GROWDU_RELEASE_DIR/"*-commit.txt \
   "$GROWDU_RELEASE_DIR/caddy-sha256.txt" \
   "$GROWDU_RELEASE_DIR/SHA256SUMS" \
@@ -250,19 +337,25 @@ File checksum memakai nama relatif agar dapat diperiksa langsung dari folder inb
 
 ## 7. Update frontend — terminal VPS dalam tmux
 
-Kembali ke tab VPS. Ganti **satu placeholder tag** di bawah dengan tag dari
-langkah 4. Jangan menyalin tag contoh rilis lama.
+Kembali ke tmux VPS yang sesuai dan pastikan profil bagian 3 sudah dijalankan.
+Ganti **satu placeholder tag** di bawah dengan tag dari langkah 4. Jangan
+menyalin tag contoh rilis lama atau tag dari lingkungan lain.
 
-Tahap pemuatan image dan Git masih membiarkan aplikasi berjalan. Pergantian
+Tahap pemuatan image masih membiarkan aplikasi berjalan. Pergantian
 container frontend menimbulkan jeda singkat pada UI dan proxy API. Proses backend
 dan MySQL tidak dihentikan; tidak ada migrasi database pada jalur ini.
 
 ```bash
 (
 set -eu
+set -o pipefail
 umask 077
 unset GROWDU_IMAGE_TAG
 
+: "${GROWDU_ENVIRONMENT:?Jalankan profil VPS bagian 3}"
+: "${GROWDU_ENV_FILE:?Jalankan profil VPS bagian 3}"
+: "${GROWDU_PUBLIC_HOST:?Jalankan profil VPS bagian 3}"
+: "${GROWDU_BACKEND_DIR:?Jalankan profil VPS bagian 3}"
 GROWDU_RELEASE_TAG=GANTI_DENGAN_TAG_DARI_MAC
 GROWDU_INBOX="$HOME/growdu-release-inbox/$GROWDU_RELEASE_TAG"
 GROWDU_BACKUP_DIR="$HOME/growdu-release-backups/$GROWDU_RELEASE_TAG/pre-update-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -270,18 +363,20 @@ GROWDU_BACKUP_DIR="$HOME/growdu-release-backups/$GROWDU_RELEASE_TAG/pre-update-$
 cd "$GROWDU_INBOX"
 sha256sum -c SHA256SUMS
 test "$(cat release-tag.txt)" = "$GROWDU_RELEASE_TAG"
+test "$(cat environment.txt)" = "$GROWDU_ENVIRONMENT"
+test "$(cat public-host.txt)" = "$GROWDU_PUBLIC_HOST"
 GROWDU_FRONTEND_COMMIT=$(cat frontend-commit.txt)
-test "$(sha256sum "$HOME/GrowDu/growdu-frontend/docker/Caddyfile" | awk '{print $1}')" = "$(cat caddy-sha256.txt)"
 test "$(docker exec growdu-production-frontend-1 sha256sum /etc/caddy/Caddyfile | awk '{print $1}')" = "$(cat caddy-sha256.txt)"
-GROWDU_OLD_TAG=$(sed -n 's/^GROWDU_IMAGE_TAG=//p' "$HOME/GrowDu/growdu-backend/.env.docker")
+test "$(readlink "$GROWDU_BACKEND_DIR/.env.docker")" = "$GROWDU_ENV_FILE"
+test "$(sed -n 's/^APP_DOMAIN=//p' "$GROWDU_BACKEND_DIR/$GROWDU_ENV_FILE")" = "$GROWDU_PUBLIC_HOST"
+GROWDU_OLD_TAG=$(sed -n 's/^GROWDU_IMAGE_TAG=//p' "$GROWDU_BACKEND_DIR/$GROWDU_ENV_FILE")
 test "$(docker inspect growdu-production-frontend-1 --format '{{.Config.Image}}')" = "growdu-frontend:$GROWDU_OLD_TAG"
 
 mkdir -p "$GROWDU_BACKUP_DIR"
-cp "$HOME/GrowDu/growdu-backend/.env.docker" "$GROWDU_BACKUP_DIR/backend.env.docker"
-cp "$HOME/GrowDu/growdu-backend/compose.production.yaml" "$GROWDU_BACKUP_DIR/compose.production.yaml"
-cp "$HOME/GrowDu/growdu-frontend/docker/Caddyfile" "$GROWDU_BACKUP_DIR/Caddyfile"
-git -C "$HOME/GrowDu/growdu-frontend" rev-parse HEAD > "$GROWDU_BACKUP_DIR/frontend-commit.txt"
-git -C "$HOME/GrowDu/growdu-frontend" diff --binary HEAD > "$GROWDU_BACKUP_DIR/frontend.patch"
+cp "$GROWDU_BACKEND_DIR/$GROWDU_ENV_FILE" "$GROWDU_BACKUP_DIR/backend.env"
+cp "$GROWDU_BACKEND_DIR/compose.production.yaml" "$GROWDU_BACKUP_DIR/compose.production.yaml"
+cp environment.txt public-host.txt "$GROWDU_BACKUP_DIR/"
+docker exec growdu-production-frontend-1 cat /etc/caddy/Caddyfile > "$GROWDU_BACKUP_DIR/Caddyfile"
 docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' \
   growdu-production-frontend-1 growdu-production-backend-1 growdu-production-mysql-1 \
   > "$GROWDU_BACKUP_DIR/running-images.txt"
@@ -292,27 +387,23 @@ printf 'Backup konfigurasi: %s\n' "$GROWDU_BACKUP_DIR"
 docker image load --input "$GROWDU_INBOX/images.tar.gz"
 test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "growdu-frontend:$GROWDU_RELEASE_TAG")" = linux/amd64
 
-cd "$HOME/GrowDu/growdu-frontend"
-git fetch origin
-git --no-pager merge --ff-only "$GROWDU_FRONTEND_COMMIT"
-test "$(git rev-parse HEAD)" = "$GROWDU_FRONTEND_COMMIT"
-
-cd "$HOME/GrowDu/growdu-backend"
+cd "$GROWDU_BACKEND_DIR"
 dc() {
-  docker compose --env-file .env.docker -f compose.production.yaml "$@"
+  docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml "$@"
 }
 
 # Compose memakai satu tag bersama. Beri alias pada image lama, tanpa rebuild/restart.
 docker image tag "$(docker inspect growdu-production-backend-1 --format '{{.Image}}')" "growdu-backend:$GROWDU_RELEASE_TAG"
 docker image tag "$(docker inspect growdu-production-mysql-1 --format '{{.Image}}')" "growdu-mysql:$GROWDU_RELEASE_TAG"
 
-sed -i "s/^GROWDU_IMAGE_TAG=.*/GROWDU_IMAGE_TAG=$GROWDU_RELEASE_TAG/" .env.docker
-grep -qx "GROWDU_IMAGE_TAG=$GROWDU_RELEASE_TAG" .env.docker
+sed -i "s/^GROWDU_IMAGE_TAG=.*/GROWDU_IMAGE_TAG=$GROWDU_RELEASE_TAG/" "$GROWDU_ENV_FILE"
+chmod 600 "$GROWDU_ENV_FILE"
+grep -qx "GROWDU_IMAGE_TAG=$GROWDU_RELEASE_TAG" "$GROWDU_ENV_FILE"
 dc config --quiet
 dc config --images | grep -Fx "growdu-frontend:$GROWDU_RELEASE_TAG"
 
 if ! dc up -d --no-build --no-deps --wait --wait-timeout 180 frontend; then
-  cp "$GROWDU_BACKUP_DIR/backend.env.docker" .env.docker
+  cp "$GROWDU_BACKUP_DIR/backend.env" "$GROWDU_ENV_FILE"
   docker image tag "$(cat "$GROWDU_BACKUP_DIR/frontend-image-id.txt")" "$(cat "$GROWDU_BACKUP_DIR/frontend-image-ref.txt")"
   dc config --images | grep -Fx "$(cat "$GROWDU_BACKUP_DIR/frontend-image-ref.txt")"
   dc up -d --no-build --no-deps --wait --wait-timeout 180 frontend
@@ -322,7 +413,7 @@ fi
 
 dc ps
 curl --fail-with-body --connect-timeout 10 --max-time 30 \
-  https://139.190.107.136/api/v1
+  "https://$GROWDU_PUBLIC_HOST/api/v1"
 printf '\nRilis aktif: %s\nBackup: %s\n' "$GROWDU_RELEASE_TAG" "$GROWDU_BACKUP_DIR"
 )
 ```
@@ -331,9 +422,13 @@ printf '\nRilis aktif: %s\nBackup: %s\n' "$GROWDU_RELEASE_TAG" "$GROWDU_BACKUP_D
 menampilkan **nama tag lama** di `docker ps`; itu sesuai prosedur ini.
 Alias image baru menunjuk isi image yang sama agar konfigurasi tag bersama tetap lengkap.
 
-Jika checksum, perbandingan Caddyfile, Git, konfigurasi, atau perintah lain gagal,
+Manifest `environment.txt` dan `public-host.txt` mencegah paket test diterapkan
+ke production atau sebaliknya. Source Git VPS tidak diganti pada alur ini;
+commit sumber image tercatat di manifest dalam folder inbox rilis.
+
+Jika checksum, perbandingan Caddyfile, tujuan rilis, konfigurasi, atau perintah lain gagal,
 berhenti dan periksa penyebabnya. Jangan mengulang seluruh blok secara membabi buta.
-Jika kegagalan terjadi sesudah perubahan `.env.docker` tetapi sebelum pergantian
+Jika kegagalan terjadi sesudah perubahan file env utama tetapi sebelum pergantian
 container berhasil, gunakan backup yang dicetak untuk memulihkan konfigurasi.
 
 ## 8. Verifikasi akhir
@@ -341,8 +436,8 @@ container berhasil, gunakan backup yang dicetak untuk memulihkan konfigurasi.
 Di **Mac**, uji akses publik dengan verifikasi sertifikat tetap aktif:
 
 ```bash
-curl --fail-with-body --connect-timeout 10 --max-time 30 https://139.190.107.136/login
-curl --fail-with-body --connect-timeout 10 --max-time 30 https://139.190.107.136/api/v1
+curl --fail-with-body --connect-timeout 10 --max-time 30 "https://$GROWDU_PUBLIC_HOST/login"
+curl --fail-with-body --connect-timeout 10 --max-time 30 "https://$GROWDU_PUBLIC_HOST/api/v1"
 ```
 
 Respons API yang diharapkan:
@@ -351,7 +446,8 @@ Respons API yang diharapkan:
 { "service": "growdu-backend", "status": "ok" }
 ```
 
-Di browser buka **https://139.190.107.136/login**, lalu **Cmd+Shift+R** di Mac.
+Di browser buka `/login` dan `/admin` pada domain yang sedang dirilis,
+lalu **Cmd+Shift+R** di Mac. Jika aplikasi masih lama, coba tab privat terlebih dahulu.
 Periksa login menggunakan akun sendiri, tampilan desktop, dan alur mobile
 **Lanjut → form login → chevron kembali**. Refresh pada route langsung harus
 tetap membuka aplikasi. Periksa juga halaman/fitur yang diubah dalam rilis.
@@ -361,6 +457,19 @@ keduanya belum membuktikan seluruh alur autentikasi/transaksi berjalan.
 Jangan gunakan `curl -k` untuk menyatakan HTTPS berhasil.
 
 Catat tag, commit, lokasi backup, waktu deployment, dan hasil verifikasi.
+
+Periksa hal berikut sebelum mempromosikan rilis test ke production:
+
+- Login owner dan platform admin berhasil dengan akun lingkungan yang sesuai.
+- Request API memakai domain yang sama dengan halaman, tanpa IP lama/localhost.
+- Logo bimbel dimuat dari domain lingkungan tersebut; URL absolut lama di database
+  perlu diperbarui melalui pengaturan bimbel atau perbaikan data yang ditinjau.
+- Refresh session dan logout berjalan; cookie menggunakan `HttpOnly` dan `Secure`.
+- Password dan token lingkungan lain ditolak; akun yang memakai email sama tetap
+  merupakan dua akun berbeda pada dua database.
+
+Jangan mengirim password/token dalam command yang akan tersimpan di shell history,
+screenshot, atau catatan rilis. Gunakan form login untuk pemeriksaan manual.
 
 ## 9. Rollback frontend setelah deployment
 
@@ -373,19 +482,24 @@ Di **VPS dalam tmux**, isi path backup yang benar dari output langkah 7:
 (
 set -eu
 unset GROWDU_IMAGE_TAG
+: "${GROWDU_ENV_FILE:?Jalankan profil VPS bagian 3}"
 GROWDU_BACKUP_DIR="$HOME/growdu-release-backups/GANTI_TAG/pre-update-GANTI_WAKTU"
-cd "$HOME/GrowDu/growdu-backend"
-test -s "$GROWDU_BACKUP_DIR/backend.env.docker"
+cd "$GROWDU_BACKEND_DIR"
+test "$(cat "$GROWDU_BACKUP_DIR/environment.txt")" = "$GROWDU_ENVIRONMENT"
+test "$(cat "$GROWDU_BACKUP_DIR/public-host.txt")" = "$GROWDU_PUBLIC_HOST"
+test -s "$GROWDU_BACKUP_DIR/backend.env"
 docker image inspect "$(cat "$GROWDU_BACKUP_DIR/frontend-image-id.txt")" > /dev/null
 docker image tag "$(cat "$GROWDU_BACKUP_DIR/frontend-image-id.txt")" "$(cat "$GROWDU_BACKUP_DIR/frontend-image-ref.txt")"
-cp "$GROWDU_BACKUP_DIR/backend.env.docker" .env.docker
-docker compose --env-file .env.docker -f compose.production.yaml config --quiet
-docker compose --env-file .env.docker -f compose.production.yaml config --images \
+cp "$GROWDU_BACKUP_DIR/backend.env" "$GROWDU_ENV_FILE"
+chmod 600 "$GROWDU_ENV_FILE"
+test "$(readlink .env.docker)" = "$GROWDU_ENV_FILE"
+docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml config --quiet
+docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml config --images \
   | grep -Fx "$(cat "$GROWDU_BACKUP_DIR/frontend-image-ref.txt")"
-docker compose --env-file .env.docker -f compose.production.yaml \
+docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml \
   up -d --no-build --no-deps --wait --wait-timeout 180 frontend
-docker compose --env-file .env.docker -f compose.production.yaml ps
-curl --fail-with-body --connect-timeout 10 --max-time 30 https://139.190.107.136/api/v1
+docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml ps
+curl --fail-with-body --connect-timeout 10 --max-time 30 "https://$GROWDU_PUBLIC_HOST/api/v1"
 )
 ```
 
@@ -404,8 +518,9 @@ terlebih dahulu jika frontend baru membutuhkan backend baru.
 ### Persiapan dan build di Mac
 
 1. Tentukan commit backend dan frontend yang kompatibel; pastikan keduanya tersedia di remote.
-2. Periksa `git status` dan `git diff` di VPS untuk kedua repo. Review setiap
-   penyesuaian backend lokal; jangan mengabaikan atau menyalinnya otomatis ke rilis.
+2. Pada VPS yang memiliki checkout Git, periksa `git status` dan `git diff` kedua
+   repo. Production saat ini memakai file rilis; tidak perlu clone atau Git pull
+   untuk menjalankan image baru. Tinjau Compose, env, dan Caddy aktif pada kedua VPS.
 3. Tinjau perubahan `package.json`, lockfile, `.env.example`, `.env.docker.example`,
    Compose, dan seluruh migration baru. Siapkan perubahan environment wajib sebelum restart.
 4. Jalankan quality gate backend berikut di Mac/CI dengan dependency sesuai lockfile:
@@ -421,8 +536,10 @@ npm run build
 Untuk perubahan API/database, jalankan E2E/integration yang relevan di database
 pengujian terpisah. Jangan menggunakan credential/database production untuk test.
 
-Pastikan `git rev-parse HEAD` backend sama dengan `git rev-parse origin/dev`;
-ketika memperbarui source VPS, pastikan HEAD akhirnya persis commit rilis.
+Pilih commit backend yang kompatibel dengan frontend. Untuk production, gunakan
+pasangan commit yang telah lulus di test, bukan otomatis mengambil `origin/dev`
+terbaru. Di repository backend Mac, gunakan `git fetch origin` dan
+`git switch --detach GANTI_DENGAN_COMMIT_BACKEND` setelah memastikan working tree bersih.
 Siapkan source backend dalam folder sementara dari commit yang telah ditinjau,
 lalu build **di Mac**, menggunakan tag rilis yang sama dengan frontend pasangan:
 
@@ -444,15 +561,17 @@ docker image save --platform linux/amd64 \
   | gzip -1 > images.tar.gz
 gzip -t images.tar.gz
 git -C "$GROWDU_WORKSPACE/growdu-backend" rev-parse HEAD > backend-commit.txt
-shasum -a 256 images.tar.gz release-tag.txt *-commit.txt caddy-sha256.txt > SHA256SUMS
+shasum -a 256 images.tar.gz release-tag.txt environment.txt public-host.txt \
+  *-commit.txt caddy-sha256.txt > SHA256SUMS
 ```
 
 Gunakan langkah 6 untuk mengirim arsip dan manifest baru; wildcard `*-commit.txt`
 ikut mengirim kedua commit. Periksa `sha256sum -c SHA256SUMS` di VPS sebelum load.
 Sertakan kedua commit serta konfigurasi rilis dalam catatan. Jangan memakai
-checksum lama setelah mengganti arsip. Di VPS, periksa checksum, muat image,
-backup konfigurasi/source lokal, lalu fast-forward kedua repo ke commit yang
-sesuai. Beri alias tag baru pada image MySQL aktif; **jangan** mengganti image
+checksum lama setelah mengganti arsip. Di VPS, periksa checksum serta kesesuaian
+`environment.txt`/`public-host.txt` dengan profil bagian 3, backup konfigurasi,
+lalu muat kedua image. Verifikasi platform `linux/amd64` keduanya dan simpan
+manifest commit bersama backup. Beri alias tag baru pada image MySQL aktif; **jangan** mengganti image
 backend baru dengan alias image backend lama seperti pada jalur frontend saja.
 
 ### Backup data sebelum migrasi — VPS
@@ -461,10 +580,13 @@ backend baru dengan alias image backend lama seperti pada jalur frontend saja.
 
 ```bash
 umask 077
+: "${GROWDU_ENV_FILE:?Jalankan profil VPS bagian 3}"
 GROWDU_CONFIG_BACKUP_DIR="$HOME/growdu-release-backups/pre-config-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$GROWDU_CONFIG_BACKUP_DIR"
-cp "$HOME/GrowDu/growdu-backend/.env.docker" "$GROWDU_CONFIG_BACKUP_DIR/backend.env.docker"
-cp "$HOME/GrowDu/growdu-backend/compose.production.yaml" "$GROWDU_CONFIG_BACKUP_DIR/compose.production.yaml"
+cp "$GROWDU_BACKEND_DIR/$GROWDU_ENV_FILE" "$GROWDU_CONFIG_BACKUP_DIR/backend.env"
+cp "$GROWDU_BACKEND_DIR/compose.production.yaml" "$GROWDU_CONFIG_BACKUP_DIR/compose.production.yaml"
+printf '%s\n' "$GROWDU_ENVIRONMENT" > "$GROWDU_CONFIG_BACKUP_DIR/environment.txt"
+printf '%s\n' "$GROWDU_PUBLIC_HOST" > "$GROWDU_CONFIG_BACKUP_DIR/public-host.txt"
 docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' \
   growdu-production-frontend-1 growdu-production-backend-1 growdu-production-mysql-1 \
   > "$GROWDU_CONFIG_BACKUP_DIR/running-images.txt"
@@ -472,9 +594,43 @@ printf 'Backup konfigurasi lama: %s\n' "$GROWDU_CONFIG_BACKUP_DIR"
 ```
 
 Catat path ini; backup data berikut membutuhkan **konfigurasi sebelum perubahan**.
-Siapkan tag baru di `.env.docker` setelah image lengkap tersedia dan konfigurasi
-lama sudah disimpan. Periksa `docker compose ... config --quiet`. Gunakan nama
-project yang sama agar named volume yang dipakai tetap sama.
+Setelah backup tersebut selesai, siapkan kedua image serta tag baru di **VPS yang
+sama**. Ganti placeholder tag dengan tag paket dari Mac, bukan tag aktif:
+
+```bash
+(
+set -eu
+set -o pipefail
+: "${GROWDU_ENV_FILE:?Jalankan profil VPS bagian 3}"
+GROWDU_RELEASE_TAG=GANTI_DENGAN_TAG_DARI_MAC
+GROWDU_INBOX="$HOME/growdu-release-inbox/$GROWDU_RELEASE_TAG"
+cd "$GROWDU_INBOX"
+sha256sum -c SHA256SUMS
+test "$(cat release-tag.txt)" = "$GROWDU_RELEASE_TAG"
+test "$(cat environment.txt)" = "$GROWDU_ENVIRONMENT"
+test "$(cat public-host.txt)" = "$GROWDU_PUBLIC_HOST"
+test -s backend-commit.txt
+test -s frontend-commit.txt
+test "$(docker exec growdu-production-frontend-1 sha256sum /etc/caddy/Caddyfile | awk '{print $1}')" = "$(cat caddy-sha256.txt)"
+cp release-tag.txt backend-commit.txt frontend-commit.txt SHA256SUMS "$GROWDU_CONFIG_BACKUP_DIR/"
+docker image load --input images.tar.gz
+for GROWDU_APPLICATION in backend frontend; do
+  test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "growdu-$GROWDU_APPLICATION:$GROWDU_RELEASE_TAG")" = linux/amd64
+done
+docker image tag "$(docker inspect growdu-production-mysql-1 --format '{{.Image}}')" "growdu-mysql:$GROWDU_RELEASE_TAG"
+cd "$GROWDU_BACKEND_DIR"
+test "$(readlink .env.docker)" = "$GROWDU_ENV_FILE"
+test "$(sed -n 's/^APP_DOMAIN=//p' "$GROWDU_ENV_FILE")" = "$GROWDU_PUBLIC_HOST"
+sed -i "s/^GROWDU_IMAGE_TAG=.*/GROWDU_IMAGE_TAG=$GROWDU_RELEASE_TAG/" "$GROWDU_ENV_FILE"
+chmod 600 "$GROWDU_ENV_FILE"
+grep -qx "GROWDU_IMAGE_TAG=$GROWDU_RELEASE_TAG" "$GROWDU_ENV_FILE"
+dc config --quiet
+)
+```
+
+Gunakan nama project yang sama agar named volume tetap sama. Pada perubahan
+Compose/Caddy yang disengaja, tinjau dan terapkan konfigurasi baru sesudah backup;
+pemeriksaan hash di atas ditujukan untuk rilis yang mempertahankan Caddy aktif.
 
 Periksa prasyarat khusus migration sebelum downtime. Contoh pada rilis
 `UseCalendarPayrollPeriods`: migration menolak payroll lama yang belum memakai
@@ -487,16 +643,19 @@ Setelah persiapan lengkap, di **VPS dalam tmux**:
 (
 set -eu
 umask 077
-cd "$HOME/GrowDu/growdu-backend"
+cd "$GROWDU_BACKEND_DIR"
 unset GROWDU_IMAGE_TAG
 GROWDU_CONFIG_BACKUP_DIR="$HOME/growdu-release-backups/pre-config-GANTI_WAKTU"
-test -s "$GROWDU_CONFIG_BACKUP_DIR/backend.env.docker"
-dc() { docker compose --env-file .env.docker -f compose.production.yaml "$@"; }
+test -s "$GROWDU_CONFIG_BACKUP_DIR/backend.env"
+test "$(cat "$GROWDU_CONFIG_BACKUP_DIR/environment.txt")" = "$GROWDU_ENVIRONMENT"
+test "$(cat "$GROWDU_CONFIG_BACKUP_DIR/public-host.txt")" = "$GROWDU_PUBLIC_HOST"
+dc() { docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml "$@"; }
 GROWDU_DATA_BACKUP="$HOME/growdu-release-backups/pre-migration-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$GROWDU_DATA_BACKUP"
-cp "$GROWDU_CONFIG_BACKUP_DIR/backend.env.docker" "$GROWDU_DATA_BACKUP/backend.env.docker"
+cp "$GROWDU_CONFIG_BACKUP_DIR/backend.env" "$GROWDU_DATA_BACKUP/backend.env"
 cp "$GROWDU_CONFIG_BACKUP_DIR/compose.production.yaml" "$GROWDU_DATA_BACKUP/compose.production.yaml"
-cp .env.docker "$GROWDU_DATA_BACKUP/new-release.env.docker"
+cp "$GROWDU_CONFIG_BACKUP_DIR/environment.txt" "$GROWDU_CONFIG_BACKUP_DIR/public-host.txt" "$GROWDU_DATA_BACKUP/"
+cp "$GROWDU_ENV_FILE" "$GROWDU_DATA_BACKUP/new-release.env"
 cp compose.production.yaml "$GROWDU_DATA_BACKUP/new-release.compose.yaml"
 printf 'Lokasi backup data: %s\n' "$GROWDU_DATA_BACKUP"
 
@@ -529,7 +688,7 @@ dc ps
 ```
 
 Blok memeriksa migration bertanda `[ ]` **sebelum startup**. File
-`backend.env.docker`/`compose.production.yaml` pada backup data berasal dari
+`backend.env`/`compose.production.yaml` pada backup data berasal dari
 backup sebelum perubahan; file berawalan `new-release` mencatat konfigurasi rilis
 baru untuk diagnosis, bukan pasangan konfigurasi lama untuk restore.
 Pastikan tidak ada migration bertanda `[ ]` setelah migrasi. Jika migrasi gagal,
@@ -544,116 +703,114 @@ dan lindungi/enkripsi karena mencakup data pengguna, secret environment, serta k
 Untuk pemulihan database lengkap, lihat bagian penyimpanan/restore di
 [deploy-docker.md](./deploy-docker.md#5-penyimpanan-dan-backup).
 
-## 11. Memasang domain pada instalasi yang sudah berjalan
+## 11. Pengaturan environment dan akun admin
 
-Domain aplikasi yang digunakan adalah **`growdu.my.id`**. Perubahan domain
-memerlukan environment backend baru dan image frontend baru; jangan langsung
-menjalankan skrip update frontend saja pada bagian 7.
+### File yang dipakai
 
-### Arahkan DNS
+| Lingkungan | File utama di direktori backend VPS | Template untuk instalasi baru |
+| ---------- | ----------------------------------- | ----------------------------- |
+| Test       | `.env.test`                         | `.env.test.example`           |
+| Production | `.env.production`                   | `.env.production.example`     |
 
-Di penyedia DNS yang menjadi nameserver aktif domain, buat record berikut:
+`.env.docker` hanya alias kompatibilitas. Untuk update gunakan file utama secara
+langsung, termasuk ketika backup, mengubah tag, dan rollback. Jangan menyalin
+ulang template di atas file env instalasi aktif: template tidak berisi secret
+atau kredensial database yang sudah digunakan.
 
-| Type | Name  | Value             | TTL          |
-| ---- | ----- | ----------------- | ------------ |
-| A    | `@`   | `139.190.107.136` | Auto/default |
+Pada rilis biasa, yang berubah adalah `GROWDU_IMAGE_TAG` dan variabel baru yang
+memang dibutuhkan versi aplikasi. Pertahankan `APP_DOMAIN`, `DB_NAME`, password
+MySQL, secret JWT, serta nama Compose project. Kedua VPS sudah memakai secret
+berbeda; tidak diperlukan rotasi secret untuk setiap update aplikasi.
 
-Record `@` mengarahkan domain utama `growdu.my.id` ke VPS. Jangan mengubah
-record email/MX atau record subdomain lain. Periksa record yang bertabrakan pada
-hostname yang sama; gunakan AAAA hanya jika IPv6 VPS memang sudah dikonfigurasi
-dan dapat diakses.
+### Jika domain atau konfigurasi Caddy berubah
 
-Jika memakai Cloudflare, gunakan **DNS only** terlebih dahulu agar pengujian
-langsung menuju Caddy di VPS. Tunggu hingga hasil DNS menunjuk ke IP VPS:
+Domain saat ini sudah aktif. Tabel berikut merupakan referensi DNS, bukan
+instruksi untuk mengganti record setiap deployment:
 
-```bash
-# Terminal Mac.
-dig +short A growdu.my.id
-dig +short AAAA growdu.my.id
-```
+| Domain         | Record A untuk `@` |
+| -------------- | ------------------ |
+| `growdu.my.id` | `139.190.107.136`  |
+| `growdu.id`    | `103.196.154.207`  |
 
-Record A harus menghasilkan `139.190.107.136`. Untuk setup IPv4 ini, record AAAA
-tidak diperlukan. Pastikan port TCP 80 dan 443 tetap dapat diakses dari internet.
-Caddy dapat menerbitkan dan memperbarui sertifikat HTTPS secara otomatis setelah
-domain dan akses jaringan sesuai.
+Perubahan domain memerlukan backup konfigurasi seperti bagian 10, peninjauan
+DNS/sertifikat, serta image frontend baru dengan URL API domain baru. Jangan
+mengubah record MX atau record hostname lain sebagai bagian dari update aplikasi.
 
-### Siapkan konfigurasi dan rilis
+Jika perubahan Caddy disengaja, siapkan file yang ditinjau di folder build Mac,
+bukan menimpanya dengan file container lama pada bagian 4. Catat hash Caddy lama
+serta baru secara terpisah. Pemeriksaan kesamaan Caddy di bagian 7 harus diganti
+dengan verifikasi perubahan yang ditinjau; jalur frontend rutin memang berhenti
+jika konfigurasi aktif berbeda dengan paket rilis.
 
-1. Backup `.env.docker`, Compose, Caddyfile aktif, dan ID image yang sedang
-   berjalan **sebelum perubahan**, seperti persiapan backup pada bagian 10.
-2. Siapkan salinan Caddyfile aktif untuk build baru. Hapus blok `tls` khusus
-   issuer ACME dengan `profile shortlived` yang dipakai untuk sertifikat IP.
-   Pertahankan blok situs `{$APP_DOMAIN}`, reverse proxy API, pembatasan path
-   privat, SPA, dan healthcheck. `default_sni {$APP_DOMAIN}` boleh dipertahankan.
-   Caddyfile ini masuk ke image saat build, sehingga mengedit source di VPS saja
-   belum mengubah container yang berjalan.
-3. Build image frontend di Mac untuk `linux/amd64`, memakai Caddyfile domain
-   yang telah ditinjau dan build argument
-   `VITE_API_BASE_URL=https://growdu.my.id/api/v1`. Validasi Caddy dengan
-   environment `APP_DOMAIN=growdu.my.id` dan email ACME yang valid.
-   Transfer image serta checksum seperti alur sebelumnya. Pada rilis domain ini,
-   langkah yang menyalin Caddyfile IP aktif serta pemeriksaan kesamaan hash di
-   bagian 4/7 perlu disesuaikan dengan perubahan Caddyfile yang memang disengaja;
-   jangan menimpa konfigurasi domain baru dengan file IP lama.
-4. Setelah image baru siap, ubah `APP_DOMAIN=growdu.my.id` pada
-   `growdu-backend/.env.docker` di VPS. Isinya hanya hostname, tanpa `https://`,
-   port, atau path. Pastikan `ACME_EMAIL` berisi email yang dapat dihubungi.
-   Compose yang digunakan saat ini otomatis menurunkan `PUBLIC_BASE_URL` dan
-   `FRONTEND_ORIGINS` backend dari `APP_DOMAIN`.
-5. Gunakan tag rilis baru untuk frontend dan alias image backend/MySQL yang
-   sedang berjalan, seperti pola penandaan pada bagian 7. Setelah konfigurasi
-   divalidasi, recreate **backend dan frontend** dengan `--no-build --no-deps`,
-   tunggu backend sehat sebelum frontend. Backend perlu dibuat ulang agar
-   environment domain diterapkan. MySQL tidak perlu dibuat ulang dan perubahan
-   domain saja tidak memerlukan migrasi database. Pertahankan nama project,
-   seluruh volume, password database, serta secret autentikasi.
+Setelah image siap, edit `APP_DOMAIN` di file utama pada VPS tujuan, validasi
+Compose, lalu recreate backend dan frontend dengan `--no-build --no-deps`.
+Tunggu backend sehat sebelum frontend. MySQL tidak perlu dibuat ulang untuk
+perubahan domain saja. `PUBLIC_BASE_URL` dan `FRONTEND_ORIGINS` mengikuti
+`APP_DOMAIN`; `VITE_API_BASE_URL` harus sesuai saat build frontend.
 
-Frontend perlu dibangun ulang karena variable Vite disisipkan ke bundle pada
-waktu build. Jangan menjalankan build di VPS 1 GB ini.
+Verifikasi lewat HTTPS, login ulang pada domain baru, dan periksa URL logo yang
+tersimpan di database. Rollback perubahan domain harus memulihkan environment
+backend serta image frontend; rollback frontend saja tidak cukup.
 
-### Verifikasi dan pemulihan
+### Akun platform admin
 
-Buka `https://growdu.my.id/login` dan periksa API:
+Akun `/admin` berada pada database masing-masing VPS dan tetap tersimpan ketika
+container diperbarui. Akun test dan production memakai email `admin@email.com`,
+dengan password yang berbeda. Jangan menjalankan provisioning pada setiap rilis
+atau mengganti password production agar sama dengan test.
+
+Jika memasang lingkungan baru yang belum memiliki akun platform admin, jalankan
+blok berikut di **Bash VPS dalam tmux**, setelah profil bagian 3 aktif. Password
+akan diminta tanpa ditampilkan dan tidak ditulis sebagai command literal:
 
 ```bash
-# Terminal Mac.
-curl --fail --show-error --silent https://growdu.my.id/api/v1
-curl --fail --show-error --silent --output /dev/null https://growdu.my.id/login
+(
+set -eu
+: "${GROWDU_ENV_FILE:?Jalankan profil VPS bagian 3}"
+cd "$GROWDU_BACKEND_DIR"
+read -r -p 'Email platform admin: ' PLATFORM_ADMIN_EMAIL
+read -r -s -p 'Password platform admin: ' PLATFORM_ADMIN_PASSWORD
+printf '\n'
+export PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD
+trap 'unset PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD' EXIT
+docker compose --env-file "$GROWDU_ENV_FILE" -f compose.production.yaml \
+  exec -T -e PLATFORM_ADMIN_EMAIL -e PLATFORM_ADMIN_PASSWORD \
+  backend node dist/commands/provision-platform-admin.js
+)
 ```
 
-Periksa sertifikat tanpa melewati verifikasi TLS, login, serta request API pada
-browser. Login ulang pada domain baru; periksa logo/tautan yang mungkin masih
-menyimpan URL IP absolut. Bila gagal, tinjau log Caddy dan DNS. Untuk rollback,
-pulihkan environment dan image frontend lama dari backup, lalu recreate backend
-dengan environment lama serta frontend dengan image lama. Rollback frontend saja
-tidak mengembalikan environment domain backend.
-
-Rujukan: [pengelolaan DNS](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/),
-[Caddy Automatic HTTPS](https://caddyserver.com/docs/automatic-https), dan
-[environment Vite](https://vite.dev/guide/env-and-mode).
+Command berhenti jika email sudah terdaftar; ini bukan command reset password.
+Kredensial hanya diberikan ke proses provisioning. Aplikasi menyimpan hash
+password di database, bukan password asli di runtime env atau frontend.
 
 ## 12. Troubleshooting
 
-| Gejala                            | Langkah berikutnya                                                                                                                                                    |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scp`: file lokal tidak ditemukan | Pastikan berada di terminal Mac dan gunakan folder rilis yang dicetak saat build.                                                                                     |
-| Terminal menampilkan `(END)`      | Tekan `q`; gunakan `git --no-pager …` pada pemeriksaan berikutnya.                                                                                                    |
-| Checksum gagal                    | Transfer ulang file yang gagal. Jangan memuat/merilis arsip yang belum lolos checksum.                                                                                |
-| `npm ci` lama / hanya `npm warn`  | Tunggu proses di Mac. Periksa exit status; jangan menjalankan build kedua bersamaan.                                                                                  |
-| `docker image load` tampak diam   | Pemuatan bisa tidak mencetak progres. Tunggu prompt/`Loaded image`; periksa RAM dari SSH kedua jika perlu.                                                            |
-| `Broken pipe` / SSH putus         | Sambung kembali dan attach tmux. Periksa proses/status sebelum mengulang perintah.                                                                                    |
-| SSH tidak merespons               | Gunakan console penyedia VPS, periksa CPU/RAM/disk. Jika seluruh server tidak responsif, graceful restart sebagai pemulihan terakhir. Jangan pilih Rebuild/Reinstall. |
-| `health: starting`                | Tunggu startup selesai. Jika menjadi unhealthy, periksa log service terkait.                                                                                          |
-| Frontend unhealthy / HTTPS gagal  | Periksa Caddyfile yang dibangun, host, environment, port, sertifikat, dan volume Caddy.                                                                               |
-| Tampilan masih lama               | Cmd+Shift+R atau buka tab privat. Pastikan tag container aktif sesuai rilis dan aset HTML sudah baru.                                                                 |
+| Gejala                                 | Langkah berikutnya                                                                                                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scp`: file lokal tidak ditemukan      | Pastikan berada di terminal Mac dan gunakan folder rilis yang dicetak saat build.                                                                                              |
+| Terminal menampilkan `(END)`           | Tekan `q`; gunakan `git --no-pager …` pada pemeriksaan berikutnya.                                                                                                             |
+| Checksum gagal                         | Transfer ulang file yang gagal. Jangan memuat/merilis arsip yang belum lolos checksum.                                                                                         |
+| `npm ci` lama / hanya `npm warn`       | Tunggu proses di Mac. Periksa exit status; jangan menjalankan build kedua bersamaan.                                                                                           |
+| `docker image load` tampak diam        | Pemuatan bisa tidak mencetak progres. Tunggu prompt/`Loaded image`; periksa RAM dari SSH kedua jika perlu.                                                                     |
+| `Broken pipe` / SSH putus              | Sambung kembali dan attach tmux. Periksa proses/status sebelum mengulang perintah.                                                                                             |
+| SSH tidak merespons                    | Gunakan console penyedia VPS, periksa CPU/RAM/disk. Jika seluruh server tidak responsif, graceful restart sebagai pemulihan terakhir. Jangan pilih Rebuild/Reinstall.          |
+| `health: starting`                     | Tunggu startup selesai. Jika menjadi unhealthy, periksa log service terkait.                                                                                                   |
+| Frontend unhealthy / HTTPS gagal       | Periksa Caddyfile yang dibangun, host, environment, port, sertifikat, dan volume Caddy.                                                                                        |
+| Tampilan masih lama                    | Cmd+Shift+R atau buka tab privat. Pastikan tag container aktif sesuai rilis dan aset HTML sudah baru.                                                                          |
+| Paket rilis ditolak pemeriksaan tujuan | Periksa `environment.txt`, `public-host.txt`, akun SSH, dan profil bagian 3. Build paket untuk domain tujuan; jangan mengedit manifest untuk meloloskan image lingkungan lain. |
+| `not a git repository` di production   | Production memakai file rilis dan image Docker. Gunakan manifest commit; Git hanya diperlukan di workspace build Mac.                                                          |
+| Login owner berhasil di incognito      | Periksa cache/service worker, tutup tab lama, lalu muat ulang aplikasi. Pastikan URL API dalam request browser sudah memakai domain yang benar.                                |
+| Platform admin gagal login             | Gunakan `/admin` dengan akun database lingkungan tersebut. Akun owner berbeda; periksa apakah akun platform admin sudah dibuat sebelum mengubah password.                      |
+| Logo bimbel gagal dimuat               | Periksa URL logo pada respons API. URL IP lama atau domain lingkungan lain perlu diperbarui; pastikan file tersedia pada `/uploads/tenant-logos/` di VPS yang benar.           |
+| `.env.docker` bukan symlink            | Bandingkan isinya dengan file utama dan backup terlebih dahulu. Jangan menjalankan `sed -i` pada alias atau menyalin environment dari VPS lain.                                |
 
-Perintah diagnosis **VPS**:
+Perintah diagnosis **VPS**, setelah menjalankan profil bagian 3:
 
 ```bash
 cd "$HOME/GrowDu/growdu-backend"
-docker compose --env-file .env.docker -f compose.production.yaml ps
-docker compose --env-file .env.docker -f compose.production.yaml logs --tail 80 frontend
-docker compose --env-file .env.docker -f compose.production.yaml logs --tail 80 backend
+dc ps
+dc logs --tail 80 frontend
+dc logs --tail 80 backend
 free -h
 df -h /
 ```
@@ -673,6 +830,8 @@ image. Pertahankan backup serta image rollback yang masih dibutuhkan.
 | 30 November 2026 | `release-20261130T104800Z` | Update backend/frontend; 17 migration selesai; API dan ketiga container sehat.                                                       |
 | 30 November 2026 | `release-20261130T135414Z` | Frontend commit `a713e41`; build di Mac, transfer image sekitar 24 MB, hanya container frontend diganti; HTTPS dan API diverifikasi. |
 
-Panduan baru ini diperiksa sintaks blok Bash-nya. Rangkaian berparameter di atas
-tidak dijalankan ulang sebagai deployment saat penulisan dokumentasi; hasil
-production yang tercatat adalah dua rilis tersebut.
+Pada 5 Desember 2026, pemisahan file env dan autentikasi kedua VPS telah
+diverifikasi: login, endpoint berotorisasi, refresh session, dan logout berhasil;
+password serta token lintas lingkungan ditolak. Tidak ada update image atau
+migrasi database yang dijalankan sebagai bagian dari penulisan panduan ini.
+Blok berparameter perlu diisi dan diperiksa kembali untuk setiap rilis.

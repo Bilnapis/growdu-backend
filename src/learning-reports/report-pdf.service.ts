@@ -2,7 +2,27 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { ReportsService } from './reports.service.js';
+import type {
+  ReportContent,
+  ReportNote,
+  ReportSnapshot,
+} from './report-types.js';
 import { attendance, studentProjection } from './report-rules.js';
+
+type PdfReport = {
+  status: string;
+  published: number;
+  required: number;
+  contributions: {
+    published: {
+      snapshot: ReportSnapshot | null;
+      notes: ReportNote[];
+      content: ReportContent;
+      number: number;
+      publishedAt: Date | null;
+    } | null;
+  }[];
+};
 
 @Injectable()
 export class ReportPdfService {
@@ -14,6 +34,15 @@ export class ReportPdfService {
     studentId?: string,
   ) {
     const detail = await this.reports.detail(user, groupId, period);
+    return this.render(detail, groupId, period, studentId);
+  }
+
+  async render(
+    detail: PdfReport,
+    groupId: string,
+    period: string,
+    studentId?: string,
+  ) {
     const sections = detail.contributions.flatMap((c) => {
       if (!c.published?.snapshot) return [];
       const projected = studentId

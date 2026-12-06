@@ -35,7 +35,7 @@ describe('Metric history (e2e)', () => {
       logger: false,
     });
     configureApplication(app);
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     db = app.get(DataSource);
     history = app.get(MetricsHistoryService);
     const user = await db.manager.save(

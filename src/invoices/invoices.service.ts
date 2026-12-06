@@ -310,6 +310,12 @@ export class InvoicesService {
           }),
         ),
       );
+      await this.store.cancelSubmissions(
+        m,
+        invoice,
+        actorId,
+        'Rincian invoice berubah. Silakan kirim bukti untuk invoice terbaru.',
+      );
       const previousTotal = invoice.total;
       invoice.total = total;
       invoice.version += 1;

@@ -13,6 +13,7 @@ import {
   InvoiceSettingsEntity,
   type InvoiceSnapshot,
 } from './entities/invoice.entity.js';
+import { PaymentSubmissionEntity } from './entities/payment-submission.entity.js';
 import { invoiceStatus } from './invoice-rules.js';
 import type {
   InvoiceDetailResponseDto,
@@ -90,6 +91,32 @@ export class InvoiceStore {
         details,
       }),
     );
+  }
+
+  async cancelSubmissions(
+    manager: EntityManager,
+    invoice: InvoiceEntity,
+    actorId: string,
+    reason: string,
+  ) {
+    const result = await manager.update(
+      PaymentSubmissionEntity,
+      { tenantId: invoice.tenantId, invoiceId: invoice.id, status: 'pending' },
+      {
+        status: 'cancelled',
+        reviewedBy: actorId,
+        reviewedAt: new Date(),
+        reason,
+      },
+    );
+    if (result.affected)
+      await this.event(
+        manager,
+        invoice,
+        'payment_submission_cancelled',
+        actorId,
+        { reason },
+      );
   }
 
   async syncStudent(

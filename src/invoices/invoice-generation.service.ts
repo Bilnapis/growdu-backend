@@ -40,7 +40,7 @@ export class InvoiceGenerationService {
     if (studentId) qb.andWhere('s.id=:studentId', { studentId });
     const students = await qb.orderBy('s.id', 'ASC').getMany();
     for (const candidate of students) {
-      await this.store.db.transaction(async (m) => {
+      await this.store.db.transaction('READ COMMITTED', async (m) => {
         const student = await this.store.student(
           m,
           candidate.tenantId,
@@ -120,100 +120,106 @@ export class InvoiceGenerationService {
       period,
     };
     for (const candidate of candidates) {
-      const outcome = await this.store.db.transaction(async (m) => {
-        const student = await this.store.student(m, tenantId, candidate.id);
-        // Re-evaluate under the same student lock used by payment and manual deactivation.
-        await this.store.syncStudent(m, student, now);
-        if (student.status !== EntityStatus.Active) {
-          if (studentId)
-            throw new BadRequestException(
-              'Invoice hanya dapat dibuat untuk siswa aktif.',
-            );
-          return 'ineligible';
-        }
-        if (student.monthlyFee === null) {
-          if (studentId)
-            throw new BadRequestException(
-              'Atur tarif SPP siswa sebelum membuat invoice.',
-            );
-          return 'missing';
-        }
-        if (
-          !manual &&
-          (!student.nextInvoicePeriod || student.nextInvoicePeriod > period)
-        )
-          return 'ineligible';
-        const existing = await m.findOneBy(InvoiceEntity, {
-          tenantId,
-          studentId: student.id,
-          period,
-        });
-        if (existing) {
-          student.nextInvoicePeriod = nextBillingPeriod(now);
-          await m.save(student);
-          return 'existing';
-        }
-        const settings = await this.store.settings(tenantId, m);
-        const configuredDue = billingDueDate(period, settings.dueDay);
-        const dueDate = manual
-          ? (requestedDueDate ??
-            (configuredDue > today ? configuredDue : today))
-          : configuredDue;
-        await m
-          .createQueryBuilder()
-          .insert()
-          .into(InvoiceSequenceEntity)
-          .values({ tenantId, period, value: 0 })
-          .orIgnore()
-          .execute();
-        const sequence = await m.findOneOrFail(InvoiceSequenceEntity, {
-          where: { tenantId, period },
-          lock: { mode: 'pessimistic_write' },
-        });
-        sequence.value += 1;
-        await m.save(sequence);
-        const invoice = await m.save(
-          InvoiceEntity,
-          m.create(InvoiceEntity, {
+      const outcome = await this.store.db.transaction(
+        'READ COMMITTED',
+        async (m) => {
+          const student = await this.store.student(m, tenantId, candidate.id);
+          // Re-evaluate under the same student lock used by payment and manual deactivation.
+          await this.store.syncStudent(m, student, now);
+          if (student.status !== EntityStatus.Active) {
+            if (studentId)
+              throw new BadRequestException(
+                'Invoice hanya dapat dibuat untuk siswa aktif.',
+              );
+            return 'ineligible';
+          }
+          if (student.monthlyFee === null) {
+            if (studentId)
+              throw new BadRequestException(
+                'Atur tarif SPP siswa sebelum membuat invoice.',
+              );
+            return 'missing';
+          }
+          if (
+            !manual &&
+            (!student.nextInvoicePeriod || student.nextInvoicePeriod > period)
+          )
+            return 'ineligible';
+          const existing = await m.findOneBy(InvoiceEntity, {
             tenantId,
             studentId: student.id,
-            number: `INV-${period.replace('-', '')}-${String(sequence.value).padStart(3, '0')}`,
             period,
-            issuedDate: today,
+          });
+          if (existing) {
+            student.nextInvoicePeriod = nextBillingPeriod(now);
+            await m.save(student);
+            return 'existing';
+          }
+          const settings = await this.store.settings(tenantId, m);
+          const configuredDue = billingDueDate(period, settings.dueDay);
+          const dueDate = manual
+            ? (requestedDueDate ??
+              (configuredDue > today ? configuredDue : today))
+            : configuredDue;
+          await m
+            .createQueryBuilder()
+            .insert()
+            .into(InvoiceSequenceEntity)
+            .values({ tenantId, period, value: 0 })
+            .orIgnore()
+            .execute();
+          const sequence = await m.findOneOrFail(InvoiceSequenceEntity, {
+            where: { tenantId, period },
+            lock: { mode: 'pessimistic_write' },
+          });
+          sequence.value += 1;
+          await m.save(sequence);
+          const invoice = await m.save(
+            InvoiceEntity,
+            m.create(InvoiceEntity, {
+              tenantId,
+              studentId: student.id,
+              number: `INV-${period.replace('-', '')}-${String(sequence.value).padStart(3, '0')}`,
+              period,
+              issuedDate: today,
+              dueDate,
+              graceDays: settings.graceDays,
+              suspensionDate: shiftCalendarDate(
+                dueDate,
+                settings.graceDays + 1,
+              ),
+              studentName: student.name,
+              snapshot: await this.store.snapshot(m, student, settings, today),
+              total: student.monthlyFee,
+              paidAt: null,
+              version: 1,
+            }),
+          );
+          await m.save(
+            InvoiceItemEntity,
+            m.create(InvoiceItemEntity, {
+              tenantId,
+              invoiceId: invoice.id,
+              kind: 'tuition',
+              description: `SPP ${period}`,
+              quantity: 1,
+              unitAmount: student.monthlyFee,
+              sortOrder: 0,
+            }),
+          );
+          student.nextInvoicePeriod = nextBillingPeriod(now);
+          await m.save(student);
+          await this.store.event(m, invoice, 'issued', actorId, {
+            automatic: !manual,
+            total: invoice.total,
             dueDate,
             graceDays: settings.graceDays,
-            suspensionDate: shiftCalendarDate(dueDate, settings.graceDays + 1),
-            studentName: student.name,
-            snapshot: await this.store.snapshot(m, student, settings, today),
-            total: student.monthlyFee,
-            paidAt: null,
-            version: 1,
-          }),
-        );
-        await m.save(
-          InvoiceItemEntity,
-          m.create(InvoiceItemEntity, {
-            tenantId,
-            invoiceId: invoice.id,
-            kind: 'tuition',
-            description: `SPP ${period}`,
-            quantity: 1,
-            unitAmount: student.monthlyFee,
-            sortOrder: 0,
-          }),
-        );
-        student.nextInvoicePeriod = nextBillingPeriod(now);
-        await m.save(student);
-        await this.store.event(m, invoice, 'issued', actorId, {
-          automatic: !manual,
-          total: invoice.total,
-          dueDate,
-          graceDays: settings.graceDays,
-        });
-        // A late recovery run can create an already-overdue current-month invoice.
-        await this.store.syncStudent(m, student, now, actorId, invoice);
-        return 'created';
-      });
+          });
+          // A late recovery run can create an already-overdue current-month invoice.
+          await this.store.syncStudent(m, student, now, actorId, invoice);
+          return 'created';
+        },
+      );
       if (outcome === 'created') result.created += 1;
       if (outcome === 'existing') result.skippedExisting += 1;
       if (outcome === 'missing') result.skippedMissingFee += 1;

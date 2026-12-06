@@ -19,11 +19,21 @@ import { InvoicePaymentsService } from './invoice-payments.service.js';
 import { InvoiceProofStorage } from './invoice-proof-storage.service.js';
 import { InvoicePdfService } from './invoice-pdf.service.js';
 import { InvoiceAutomationService } from './invoice-automation.service.js';
+import { ParentsModule } from '../parents/parents.module.js';
+import { PaymentSubmissionEntity } from './entities/payment-submission.entity.js';
+import { PaymentSubmissionsService } from './payment-submissions.service.js';
+import { ParentInvoicesService } from './parent-invoices.service.js';
+import {
+  ParentInvoicesController,
+  PaymentSubmissionsController,
+} from './payment-submissions.controller.js';
 
 @Module({
   imports: [
+    ParentsModule,
     TypeOrmModule.forFeature([
       InvoiceEntity,
+      PaymentSubmissionEntity,
       InvoiceItemEntity,
       InvoicePaymentEntity,
       InvoiceEventEntity,
@@ -31,10 +41,17 @@ import { InvoiceAutomationService } from './invoice-automation.service.js';
       InvoiceSequenceEntity,
     ]),
   ],
-  controllers: [InvoicesController, InvoiceBankController],
+  controllers: [
+    PaymentSubmissionsController,
+    InvoicesController,
+    InvoiceBankController,
+    ParentInvoicesController,
+  ],
   providers: [
     InvoicesService,
     InvoiceStore,
+    PaymentSubmissionsService,
+    ParentInvoicesService,
     InvoiceGenerationService,
     InvoicePaymentsService,
     InvoiceProofStorage,

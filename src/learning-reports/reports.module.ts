@@ -13,10 +13,14 @@ import { ReportsService } from './reports.service.js';
 import { ReportGenerationService } from './report-generation.service.js';
 import { ReportAutomationService } from './report-automation.service.js';
 import { ReportPdfService } from './report-pdf.service.js';
+import { ParentsModule } from '../parents/parents.module.js';
+import { ParentReportsService } from './parent-reports.service.js';
+import { ParentReportsController } from './parent-reports.controller.js';
 import { ReportsController } from './reports.controller.js';
 
 @Module({
   imports: [
+    ParentsModule,
     TypeOrmModule.forFeature([
       LearningReportEntity,
       LearningReportRevisionEntity,
@@ -26,8 +30,9 @@ import { ReportsController } from './reports.controller.js';
       LearningReportGenerationEntity,
     ]),
   ],
-  controllers: [ReportsController],
+  controllers: [ReportsController, ParentReportsController],
   providers: [
+    ParentReportsService,
     ReportSourceService,
     ReportsService,
     ReportGenerationService,

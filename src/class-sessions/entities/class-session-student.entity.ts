@@ -1,6 +1,7 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 @Entity('class_session_students')
 @Index(['sessionId', 'studentId'], { unique: true })
+@Index('IDX_session_student_parent', ['studentId', 'sessionId'])
 export class ClassSessionStudentEntity {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column({ name: 'session_id', type: 'char', length: 36 }) sessionId: string;

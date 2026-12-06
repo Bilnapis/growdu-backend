@@ -75,7 +75,7 @@ describe('Payroll API (MySQL)', () => {
       abortOnError: false,
     });
     configureApplication(app);
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     db = app.get(DataSource);
     passwordHash = await app.get(PasswordHashService).hash(password);
     const user = await db.manager.save(UserEntity, {

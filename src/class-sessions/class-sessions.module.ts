@@ -9,16 +9,28 @@ import {
 } from './class-sessions.controller.js';
 import { ClassSessionsService } from './class-sessions.service.js';
 import { ConfigurationsService } from './configurations.service.js';
+import { ParentsModule } from '../parents/parents.module.js';
+import { ParentSessionsService } from './parent-sessions.service.js';
+import { ParentSessionsController } from './parent-sessions.controller.js';
 @Module({
   imports: [
+    ParentsModule,
     TypeOrmModule.forFeature([
       ClassSessionEntity,
       ClassSessionStudentEntity,
       StudyGroupConfigurationEntity,
     ]),
   ],
-  controllers: [ClassSessionsController, ConfigurationsController],
-  providers: [ClassSessionsService, ConfigurationsService],
+  controllers: [
+    ClassSessionsController,
+    ConfigurationsController,
+    ParentSessionsController,
+  ],
+  providers: [
+    ClassSessionsService,
+    ConfigurationsService,
+    ParentSessionsService,
+  ],
   exports: [ConfigurationsService, ClassSessionsService],
 })
 export class ClassSessionsModule {}

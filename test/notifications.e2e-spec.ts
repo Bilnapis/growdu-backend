@@ -61,7 +61,7 @@ describe('Tutor notifications (e2e)', () => {
       abortOnError: false,
     });
     configureApplication(app);
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     db = app.get(DataSource);
     store = app.get(ReminderStore);
     // Enable API registration in this test only; no real network send is invoked.

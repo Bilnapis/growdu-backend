@@ -59,13 +59,17 @@ export class ParentsRepository {
   findAccessibleStudents(
     tenantId: string,
     parentId: string,
+    includeInactive = false,
   ): Promise<StudentParentEntity[]> {
     return this.relationsRepository.find({
       where: {
         tenantId,
         parentId,
         accessStatus: EntityStatus.Active,
-        student: { status: EntityStatus.Active },
+        student: {
+          tenantId,
+          ...(includeInactive ? {} : { status: EntityStatus.Active }),
+        },
       },
       relations: { student: true },
       order: { isPrimary: 'DESC', createdAt: 'ASC' },

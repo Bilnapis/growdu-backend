@@ -52,11 +52,13 @@ export class ParentsService {
   async findMyStudents(
     tenantId: string,
     userId: string,
+    includeInactive = false,
   ): Promise<ParentStudentResponseDto[]> {
     const parent = await this.findEntityByUser(tenantId, userId);
     const relations = await this.parentsRepository.findAccessibleStudents(
       tenantId,
       parent.id,
+      includeInactive,
     );
     return relations.map((relation) => ({
       student: StudentResponseDto.fromEntity(relation.student),

@@ -73,7 +73,7 @@ describe('AppController (e2e)', () => {
       logger: false,
     });
     configureApplication(app);
-    await app.init();
+    await app.listen(0, '127.0.0.1');
 
     dataSource = app.get(DataSource);
     const passwordHashService = app.get(PasswordHashService);

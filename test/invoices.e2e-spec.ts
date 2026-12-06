@@ -127,7 +127,7 @@ describe('Invoices API (e2e)', () => {
       logger: false,
     });
     configureApplication(app);
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     db = app.get(DataSource);
     generation = app.get(InvoiceGenerationService);
     const passwordHash = await app.get(PasswordHashService).hash(password);

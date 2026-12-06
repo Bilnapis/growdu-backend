@@ -358,7 +358,9 @@ export function renderInvoice(
         text: `Metode: ${payment.method === 'cash' ? 'Tunai' : 'Transfer bank'}`,
       },
       { text: `Referensi: ${payment.reference ?? '-'}` },
-      { text: `Dicatat oleh: ${payment.recordedByName}`, gap: 12 },
+      ...(payment.recordedByName
+        ? [{ text: `Dicatat oleh: ${payment.recordedByName}`, gap: 12 }]
+        : []),
     );
   if (account)
     notes.push(

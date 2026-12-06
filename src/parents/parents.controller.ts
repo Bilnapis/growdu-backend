@@ -37,6 +37,7 @@ import {
   ParentStudentResponseDto,
 } from './dto/parent-response.dto.js';
 import { ParentsService } from './parents.service.js';
+import { MyStudentsQueryDto } from './dto/parent-portal-query.dto.js';
 
 @ApiTags('Parents')
 @ApiBearerAuth()
@@ -63,8 +64,13 @@ export class ParentsController {
   @ApiOkResponse({ type: [ParentStudentResponseDto] })
   findMyStudents(
     @CurrentUser() user: AuthenticatedUser,
+    @Query() query: MyStudentsQueryDto,
   ): Promise<ParentStudentResponseDto[]> {
-    return this.parentsService.findMyStudents(user.tenantId, user.id);
+    return this.parentsService.findMyStudents(
+      user.tenantId,
+      user.id,
+      query.includeInactive,
+    );
   }
 
   @Get('me/students/:studentId')

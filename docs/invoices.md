@@ -3,6 +3,10 @@
 Invoice SPP tersedia untuk owner dan operator dengan izin menu `invoices`. Semua
 akses dibatasi tenant, termasuk PDF dan bukti pembayaran.
 
+Orang tua mengakses invoice anak melalui [Portal orang tua](parent-portal.md).
+Pengiriman bukti tidak langsung melunasi invoice. Owner atau operator dengan
+izin `invoices` memeriksa pengajuan pada tab **Verifikasi pembayaran**.
+
 ## Pengaturan awal
 
 1. Jalankan `npm run migration:show`, lalu tinjau dan jalankan

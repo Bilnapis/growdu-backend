@@ -7,6 +7,7 @@ import { ParentEntity } from './entities/parent.entity.js';
 import { ParentsController } from './parents.controller.js';
 import { ParentsService } from './parents.service.js';
 import { ParentsRepository } from './repositories/parents.repository.js';
+import { ParentAccessService } from './parent-access.service.js';
 
 @Module({
   imports: [
@@ -18,7 +19,7 @@ import { ParentsRepository } from './repositories/parents.repository.js';
     UsersModule,
   ],
   controllers: [ParentsController],
-  providers: [ParentsRepository, ParentsService],
-  exports: [ParentsRepository, ParentsService],
+  providers: [ParentsRepository, ParentsService, ParentAccessService],
+  exports: [ParentsRepository, ParentsService, ParentAccessService],
 })
 export class ParentsModule {}

@@ -5,6 +5,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import type { EntityManager } from 'typeorm';
+import type { StudentEntity } from '../students/entities/student.entity.js';
+import type { InvoiceEntity } from './entities/invoice.entity.js';
 import { type AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { InvoicePaymentEntity } from './entities/invoice.entity.js';
 import type {
@@ -56,7 +59,7 @@ export class InvoicePaymentsService {
       .digest('hex');
     let stored: Awaited<ReturnType<InvoiceProofStorage['store']>> | undefined;
     try {
-      await this.store.db.transaction(async (m) => {
+      await this.store.db.transaction('READ COMMITTED', async (m) => {
         const { student, invoice } = await this.store.lockInvoice(
           m,
           user.tenantId,
@@ -76,57 +79,20 @@ export class InvoicePaymentsService {
             );
           return;
         }
-        if (invoice.paidAt) throw new ConflictException('Invoice sudah lunas.');
-        if (invoice.version !== dto.version)
-          throw new ConflictException(
-            'Invoice berubah. Muat ulang sebelum membayar.',
-          );
-        if (dto.method === 'bank_transfer' && !invoice.snapshot.bankAccount)
-          throw new BadRequestException(
-            'Rekening tujuan invoice belum tersedia. Gunakan pembayaran tunai.',
-          );
-        if (jakartaDate(paidAt) < invoice.issuedDate)
-          throw new BadRequestException(
-            'Tanggal pembayaran tidak boleh sebelum tanggal terbit.',
-          );
-        const recorder =
-          user.role === UserRole.Owner
-            ? await m.findOneBy(OwnerEntity, { userId: user.id })
-            : await m.findOneBy(OperatorEntity, {
-                userId: user.id,
-                tenantId: user.tenantId,
-              });
-        if (file) stored = await this.proofs.store(file);
-        await m.save(
-          InvoicePaymentEntity,
-          m.create(InvoicePaymentEntity, {
-            tenantId: user.tenantId,
-            invoiceId: id,
-            requestId: dto.requestId,
-            requestHash,
-            amount: invoice.total,
-            paidAt,
-            method: dto.method,
-            reference: dto.reference || null,
-            note: dto.note || null,
-            recordedBy: user.id,
-            recordedByName: recorder?.name || user.email,
-            proofKey: stored?.key ?? null,
-            proofName: stored?.name ?? null,
-            proofMime: stored?.mime ?? null,
-            reversedAt: null,
-            reversalReason: null,
-          }),
+        await this.recordLocked(
+          m,
+          user,
+          student,
+          invoice,
+          dto,
+          requestHash,
+          file
+            ? async () => {
+                stored = await this.proofs.store(file);
+                return stored;
+              }
+            : undefined,
         );
-        invoice.paidAt = paidAt;
-        invoice.version += 1;
-        await m.save(invoice);
-        await this.store.event(m, invoice, 'payment_recorded', user.id, {
-          amount: invoice.total,
-          method: dto.method,
-          paidAt: dto.paidAt,
-        });
-        await this.store.syncStudent(m, student, new Date(), user.id, invoice);
       });
     } catch (error: unknown) {
       if (stored) await this.proofs.remove(stored.key);
@@ -140,13 +106,89 @@ export class InvoicePaymentsService {
     return this.store.detail(user.tenantId, id);
   }
 
+  /** Caller owns the student -> invoice locks and the surrounding transaction. */
+  async recordLocked(
+    m: EntityManager,
+    user: AuthenticatedUser,
+    student: StudentEntity,
+    invoice: InvoiceEntity,
+    dto: RecordInvoicePaymentDto,
+    requestHash: string,
+    loadProof?: () => Promise<{ key: string; name: string; mime: string }>,
+  ) {
+    const id = invoice.id;
+    const paidAt = new Date(dto.paidAt);
+    if (!Number.isFinite(paidAt.getTime()) || paidAt.getTime() > Date.now())
+      throw new BadRequestException(
+        'Tanggal pembayaran tidak boleh di masa depan.',
+      );
+    if (invoice.paidAt) throw new ConflictException('Invoice sudah lunas.');
+    if (invoice.version !== dto.version)
+      throw new ConflictException(
+        'Invoice berubah. Muat ulang sebelum membayar.',
+      );
+    if (dto.method === 'bank_transfer' && !invoice.snapshot.bankAccount)
+      throw new BadRequestException(
+        'Rekening tujuan invoice belum tersedia. Gunakan pembayaran tunai.',
+      );
+    if (jakartaDate(paidAt) < invoice.issuedDate)
+      throw new BadRequestException(
+        'Tanggal pembayaran tidak boleh sebelum tanggal terbit.',
+      );
+    const recorder =
+      user.role === UserRole.Owner
+        ? await m.findOneBy(OwnerEntity, { userId: user.id })
+        : await m.findOneBy(OperatorEntity, {
+            userId: user.id,
+            tenantId: user.tenantId,
+          });
+    const proof = await loadProof?.();
+    const payment = await m.save(
+      InvoicePaymentEntity,
+      m.create(InvoicePaymentEntity, {
+        tenantId: user.tenantId,
+        invoiceId: id,
+        requestId: dto.requestId,
+        requestHash,
+        amount: invoice.total,
+        paidAt,
+        method: dto.method,
+        reference: dto.reference || null,
+        note: dto.note || null,
+        recordedBy: user.id,
+        recordedByName: recorder?.name || user.email,
+        proofKey: proof?.key ?? null,
+        proofName: proof?.name ?? null,
+        proofMime: proof?.mime ?? null,
+        reversedAt: null,
+        reversalReason: null,
+      }),
+    );
+    invoice.paidAt = paidAt;
+    invoice.version += 1;
+    await m.save(invoice);
+    await this.store.event(m, invoice, 'payment_recorded', user.id, {
+      amount: invoice.total,
+      method: dto.method,
+      paidAt: dto.paidAt,
+    });
+    await this.store.syncStudent(m, student, new Date(), user.id, invoice);
+    await this.store.cancelSubmissions(
+      m,
+      invoice,
+      user.id,
+      'Invoice telah dilunasi.',
+    );
+    return payment;
+  }
+
   async reverse(
     user: AuthenticatedUser,
     id: string,
     paymentId: string,
     dto: ReverseInvoicePaymentDto,
   ) {
-    await this.store.db.transaction(async (m) => {
+    await this.store.db.transaction('READ COMMITTED', async (m) => {
       const { student, invoice } = await this.store.lockInvoice(
         m,
         user.tenantId,
