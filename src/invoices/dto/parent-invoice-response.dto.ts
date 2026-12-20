@@ -22,7 +22,12 @@ export class ParentInvoicePaymentDto extends PickType(
 export class ParentInvoiceDetailDto extends ParentInvoiceListDto {
   @ApiProperty() tenantName: string;
   @ApiProperty() studentCode: string;
-  @ApiProperty({ type: InvoiceBankAccountDto, nullable: true })
+  @ApiProperty({
+    type: InvoiceBankAccountDto,
+    nullable: true,
+    description:
+      'Rekening tersimpan; invoice belum lunas tanpa rekening memakai rekening bimbel terbaru.',
+  })
   bankAccount: InvoiceBankAccountDto | null;
   @ApiProperty({ type: [InvoiceItemResponseDto] })
   items: InvoiceItemResponseDto[];

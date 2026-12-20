@@ -58,14 +58,18 @@ revert migration. Revert menghapus tabel pengajuan dan index tersebut; record
 pelunasan pada `invoice_payments` tetap tersimpan.
 
 Pengajuan menggunakan multipart dengan field `file`, `requestId` (UUID v4),
-`version` invoice, `paidAt` (ISO 8601 dengan zona waktu), serta `reference` dan
-`note` opsional. Bukti wajib JPG/PNG maksimal 5 MB. Penyimpanan menggunakan
+dan `version` invoice. Form hanya meminta bukti JPG/PNG maksimal 5 MB.
+Backend mencatat `paidAt` dari waktu server saat bukti dikirim. Field lama
+`paidAt`, `reference`, dan `note` tetap diterima sebagai opsional untuk
+kompatibilitas client lama, tetapi tidak dipakai untuk waktu atau isi pengajuan
+baru; referensi dan catatan disimpan sebagai `null`. Penyimpanan menggunakan
 `INVOICE_PROOF_STORAGE_PATH` yang sudah tersedia dan harus di luar public
 uploads. Bukti hanya dikirim melalui endpoint terautentikasi.
 
 Nominal diambil dari total invoice oleh backend. Rekening tujuan harus tersedia
-pada snapshot invoice. Tanggal transfer tidak boleh sebelum invoice terbit atau
-di masa depan. Retry identik dengan `requestId` sama mengembalikan pengajuan
+di snapshot invoice atau dari rekening bimbel terbaru bila invoice belum lunas
+belum memiliki rekening. Bukti tidak dapat dikirim sebelum invoice terbit.
+Retry identik dengan `requestId` sama mengembalikan pengajuan dan waktu pencatatan
 yang sama. Payload berbeda dengan kunci sama menghasilkan `409`.
 
 Hanya satu pengajuan pending per invoice, termasuk ketika dua wali mengirim
@@ -82,7 +86,7 @@ pelunasan invoice lain yang sudah committed.
 | `cancelled`      | Ditutup otomatis karena rincian invoice berubah atau pelunasan langsung |
 
 Owner dan operator dengan izin menu `invoices` melakukan pemeriksaan di
-**Invoice SPP → Verifikasi pembayaran**. Cocokkan bukti dengan mutasi rekening.
+**Invoice SPP → Detail Invoice → Verifikasi Pembayaran**. Cocokkan bukti dengan mutasi rekening.
 API pemeriksaan:
 
 - `GET /invoices/payment-submissions` (filter `status`, `studentId`, pagination).

@@ -127,10 +127,14 @@ export class InvoicePaymentsService {
       throw new ConflictException(
         'Invoice berubah. Muat ulang sebelum membayar.',
       );
-    if (dto.method === 'bank_transfer' && !invoice.snapshot.bankAccount)
-      throw new BadRequestException(
-        'Rekening tujuan invoice belum tersedia. Gunakan pembayaran tunai.',
-      );
+    if (dto.method === 'bank_transfer') {
+      const bankAccount = await this.store.paymentAccount(invoice, m);
+      if (!bankAccount)
+        throw new BadRequestException(
+          'Rekening tujuan invoice belum tersedia. Gunakan pembayaran tunai.',
+        );
+      invoice.snapshot = { ...invoice.snapshot, bankAccount };
+    }
     if (jakartaDate(paidAt) < invoice.issuedDate)
       throw new BadRequestException(
         'Tanggal pembayaran tidak boleh sebelum tanggal terbit.',

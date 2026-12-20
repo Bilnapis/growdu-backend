@@ -67,11 +67,6 @@ export class PaymentSubmissionsService {
   ) {
     if (!file)
       throw new BadRequestException('Bukti pembayaran wajib diunggah.');
-    const paidAt = new Date(dto.paidAt);
-    if (!Number.isFinite(paidAt.getTime()) || paidAt.getTime() > Date.now())
-      throw new BadRequestException(
-        'Tanggal pembayaran tidak boleh di masa depan.',
-      );
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
@@ -110,13 +105,15 @@ export class PaymentSubmissionsService {
           throw new ConflictException(
             'Invoice berubah. Muat ulang sebelum mengirim bukti.',
           );
-        if (!invoice.snapshot.bankAccount)
+        const bankAccount = await this.store.paymentAccount(invoice, m);
+        if (!bankAccount)
           throw new BadRequestException(
             'Rekening tujuan belum tersedia. Hubungi admin bimbel.',
           );
+        const paidAt = new Date();
         if (jakartaDate(paidAt) < invoice.issuedDate)
           throw new BadRequestException(
-            'Tanggal transfer tidak boleh sebelum tanggal terbit.',
+            'Bukti pembayaran belum dapat dikirim sebelum tanggal terbit invoice.',
           );
         if (
           await m.existsBy(PaymentSubmissionEntity, {
@@ -129,6 +126,11 @@ export class PaymentSubmissionsService {
             'Bukti pembayaran invoice ini sedang diverifikasi.',
           );
         stored = await this.proofs.store(file);
+        if (!invoice.snapshot.bankAccount) {
+          invoice.snapshot = { ...invoice.snapshot, bankAccount };
+          invoice.version += 1;
+          await m.save(invoice);
+        }
         const submission = await m.save(
           PaymentSubmissionEntity,
           m.create(PaymentSubmissionEntity, {
@@ -141,8 +143,8 @@ export class PaymentSubmissionsService {
             invoiceVersion: invoice.version,
             amount: invoice.total,
             paidAt,
-            reference: dto.reference || null,
-            note: dto.note || null,
+            reference: null,
+            note: null,
             proofKey: stored.key,
             proofName: stored.name,
             proofMime: stored.mime,
@@ -179,7 +181,8 @@ export class PaymentSubmissionsService {
   ) {
     if (invoiceId) {
       const invoice = await this.store.invoice(user.tenantId, invoiceId);
-      await this.access.requireStudent(user, invoice.studentId);
+      if (user.role === 'parent')
+        await this.access.requireStudent(user, invoice.studentId);
     }
     const qb = this.store.db
       .getRepository(PaymentSubmissionEntity)

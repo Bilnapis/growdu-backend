@@ -236,15 +236,12 @@ describe('Parent portal (MySQL)', () => {
       i = first,
       token = mother.token,
       requestId = randomUUID(),
-      note = '',
     ) =>
       api()
         .post(`${base}/invoices/${i.id}/payment-submissions`)
         .auth(token, { type: 'bearer' })
         .field('requestId', requestId)
         .field('version', String(i.version))
-        .field('paidAt', '2020-02-01T00:00:00Z')
-        .field('note', note)
         .attach('file', png, 'transfer.png');
     const review = (
       i: InvoiceEntity,
@@ -332,6 +329,10 @@ describe('Parent portal (MySQL)', () => {
       .auth(f.mother.token, { type: 'bearer' })
       .expect(403);
     await api()
+      .get(`/api/v1/invoices/${f.first.id}/payment-submissions`)
+      .auth(f.mother.token, { type: 'bearer' })
+      .expect(403);
+    await api()
       .post(`/api/v1/invoices/${f.first.id}/payments`)
       .auth(f.mother.token, { type: 'bearer' })
       .send({})
@@ -372,6 +373,10 @@ describe('Parent portal (MySQL)', () => {
     );
     await api()
       .get('/api/v1/invoices/payment-submissions')
+      .auth(f.operator, { type: 'bearer' })
+      .expect(403);
+    await api()
+      .get(`/api/v1/invoices/${f.first.id}/payment-submissions`)
       .auth(f.operator, { type: 'bearer' })
       .expect(403);
     await f.review(f.first, submitted.body.id).expect(403);
@@ -444,7 +449,7 @@ describe('Parent portal (MySQL)', () => {
       (await db.manager.findOneByOrFail(InvoiceEntity, { id: f.first.id }))
         .paidAt,
     ).toBeNull();
-    await f.submit(f.first, f.mother.token, id, 'changed').expect(409);
+    await f.submit({ ...f.first, version: 2 }, f.mother.token, id).expect(409);
     await f.submit(f.first, f.father.token).expect(409);
     await api()
       .get(
@@ -460,12 +465,11 @@ describe('Parent portal (MySQL)', () => {
     expect(concurrent.map((r) => r.status).sort()).toEqual([201, 409]);
   });
 
-  it('validates files, transfer date, invoice version, bank account and invoice state', async () => {
+  it('validates files, invoice version, bank account and invoice state', async () => {
     const f = await fixture();
     const body = {
       requestId: randomUUID(),
       version: 1,
-      paidAt: '2020-02-01T00:00:00Z',
     };
     await api()
       .post(`${base}/invoices/${f.first.id}/payment-submissions`)
@@ -483,8 +487,6 @@ describe('Parent portal (MySQL)', () => {
     await upload(body, Buffer.from('not an image')).expect(400);
     await upload(body, Buffer.alloc(6 * 1024 * 1024)).expect(413);
     await upload({ ...body, version: 2 }).expect(409);
-    await upload({ ...body, paidAt: '2099-01-01T00:00:00Z' }).expect(400);
-    await upload({ ...body, paidAt: '2019-01-01T00:00:00Z' }).expect(400);
     await db.manager.update(
       InvoiceEntity,
       { id: f.first.id },
@@ -497,6 +499,161 @@ describe('Parent portal (MySQL)', () => {
       { paidAt: new Date() },
     );
     await upload().expect(409);
+  });
+
+  it('records server time without manual fields and preserves it on retries and approval', async () => {
+    const f = await fixture();
+    const requestId = randomUUID();
+    const before = Date.now();
+    const submitted = await f
+      .submit(f.first, f.mother.token, requestId)
+      .expect(201);
+    const s = submitted.body as PaymentSubmissionResponseDto;
+    expect(new Date(s.paidAt).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    expect(new Date(s.paidAt).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(s.reference).toBeNull();
+    expect(s.note).toBeNull();
+    const retried = await f
+      .submit(f.first, f.mother.token, requestId)
+      .expect(201);
+    expect(retried.body.paidAt).toBe(s.paidAt);
+    await f.review(f.first, s.id).expect(201);
+    const payment = await db.manager.findOneByOrFail(InvoicePaymentEntity, {
+      invoiceId: f.first.id,
+    });
+    expect(payment.paidAt.toISOString()).toBe(s.paidAt);
+    expect(payment.reference).toBeNull();
+    expect(payment.note).toBeNull();
+  });
+
+  it('ignores optional legacy time, reference and note fields from older clients', async () => {
+    const f = await fixture();
+    const before = Date.now();
+    const submitted = await api()
+      .post(`${base}/invoices/${f.first.id}/payment-submissions`)
+      .auth(f.mother.token, { type: 'bearer' })
+      .field('requestId', randomUUID())
+      .field('version', String(f.first.version))
+      .field('paidAt', '2099-01-01T00:00:00Z')
+      .field('reference', 'LEGACY-REF')
+      .field('note', 'Legacy note')
+      .attach('file', png, 'transfer.png')
+      .expect(201);
+    expect(new Date(submitted.body.paidAt).getTime()).toBeGreaterThanOrEqual(
+      before - 1000,
+    );
+    expect(new Date(submitted.body.paidAt).getTime()).toBeLessThanOrEqual(
+      Date.now(),
+    );
+    expect(submitted.body.reference).toBeNull();
+    expect(submitted.body.note).toBeNull();
+  });
+
+  it('uses the current account for empty unpaid invoices and pins it when proof is submitted', async () => {
+    const f = await fixture();
+    await db.manager.update(
+      InvoiceEntity,
+      { id: f.first.id },
+      { snapshot: { ...f.first.snapshot, bankAccount: null } },
+    );
+    const detail = () =>
+      api()
+        .get(`${base}/invoices/${f.first.id}`)
+        .auth(f.mother.token, { type: 'bearer' })
+        .expect(200);
+    expect((await detail()).body.bankAccount).toBeNull();
+    const current = { ...bank, accountNumber: '8888888888' };
+    const updateBank = (bankAccount: typeof bank | null) =>
+      api()
+        .patch('/api/v1/tenants/me/invoice-payment-account')
+        .auth(ownerToken, { type: 'bearer' })
+        .set('X-Tenant-Id', f.tenant.id)
+        .send({ bankAccount })
+        .expect(200);
+    await updateBank(current);
+    expect((await detail()).body.bankAccount).toEqual(current);
+    const adminDetail = await api()
+      .get(`/api/v1/invoices/${f.first.id}`)
+      .auth(ownerToken, { type: 'bearer' })
+      .set('X-Tenant-Id', f.tenant.id)
+      .expect(200);
+    expect(adminDetail.body.snapshot.bankAccount).toEqual(current);
+    const pdf = await api()
+      .get(`${base}/invoices/${f.first.id}/pdf`)
+      .auth(f.mother.token, { type: 'bearer' })
+      .expect(200);
+    expect(pdfText(pdf.body as Buffer)).toContain(current.accountNumber);
+    // Reads must not rewrite invoice history.
+    expect(
+      (await db.manager.findOneByOrFail(InvoiceEntity, { id: f.first.id }))
+        .snapshot.bankAccount,
+    ).toBeNull();
+    const existing = await api()
+      .get(`${base}/invoices/${f.second.id}`)
+      .auth(f.mother.token, { type: 'bearer' })
+      .expect(200);
+    expect(existing.body.bankAccount).toEqual(bank);
+
+    const requestId = randomUUID();
+    const submitted = await f
+      .submit(f.first, f.mother.token, requestId)
+      .expect(201);
+    const retried = await f
+      .submit(f.first, f.mother.token, requestId)
+      .expect(201);
+    expect(retried.body.id).toBe(submitted.body.id);
+    const pinned = await db.manager.findOneByOrFail(InvoiceEntity, {
+      id: f.first.id,
+    });
+    expect(pinned.snapshot.bankAccount).toEqual(current);
+    expect(pinned.version).toBe(f.first.version + 1);
+    await updateBank(null);
+    expect((await detail()).body.bankAccount).toEqual(current);
+    await f.review(f.first, submitted.body.id).expect(201);
+    const paid = await detail();
+    expect(paid.body.status).toBe('paid');
+    expect(paid.body.bankAccount).toEqual(current);
+  });
+
+  it('allows staff transfers with a fallback account while leaving settled empty invoices unchanged', async () => {
+    const f = await fixture();
+    for (const invoice of [f.first, f.second])
+      await db.manager.update(
+        InvoiceEntity,
+        { id: invoice.id },
+        {
+          snapshot: { ...invoice.snapshot, bankAccount: null },
+          ...(invoice.id === f.second.id ? { paidAt: new Date() } : {}),
+        },
+      );
+    await api()
+      .patch('/api/v1/tenants/me/invoice-payment-account')
+      .auth(ownerToken, { type: 'bearer' })
+      .set('X-Tenant-Id', f.tenant.id)
+      .send({ bankAccount: bank })
+      .expect(200);
+    const settled = await api()
+      .get(`${base}/invoices/${f.second.id}`)
+      .auth(f.mother.token, { type: 'bearer' })
+      .expect(200);
+    expect(settled.body.bankAccount).toBeNull();
+    const payment = await api()
+      .post(`/api/v1/invoices/${f.first.id}/payments`)
+      .auth(ownerToken, { type: 'bearer' })
+      .set('X-Tenant-Id', f.tenant.id)
+      .send({
+        requestId: randomUUID(),
+        version: f.first.version,
+        paidAt: '2020-02-01T00:00:00Z',
+        method: 'bank_transfer',
+      })
+      .expect(201);
+    expect(payment.body.status).toBe('paid');
+    expect(payment.body.snapshot.bankAccount).toEqual(bank);
+    expect(
+      (await db.manager.findOneByOrFail(InvoiceEntity, { id: f.first.id }))
+        .snapshot.bankAccount,
+    ).toEqual(bank);
   });
 
   it('approves exactly one payment under concurrent review and keeps other overdue invoices blocking the child', async () => {
@@ -579,6 +736,168 @@ describe('Parent portal (MySQL)', () => {
       .field('method', 'cash')
       .attach('file', Buffer.from('invalid image'), 'proof.png')
       .expect(409);
+  });
+
+  it('exposes the same payment workflow on admin and parent details and filters before pagination', async () => {
+    const f = await fixture();
+    await f.invoice(f.children[0], '2020-02');
+    // Keep the fixture dates deterministic while exercising the initial unpaid state.
+    await db.manager.update(
+      InvoiceEntity,
+      { id: f.first.id },
+      { dueDate: '2099-01-15' },
+    );
+    const adminBase = '/api/v1/invoices';
+    const detail = async () => {
+      const [admin, parent] = await Promise.all([
+        api()
+          .get(`${adminBase}/${f.first.id}`)
+          .auth(f.operator, { type: 'bearer' })
+          .expect(200),
+        api()
+          .get(`${base}/invoices/${f.first.id}`)
+          .auth(f.mother.token, { type: 'bearer' })
+          .expect(200),
+      ]);
+      expect(parent.body.paymentStatus).toBe(admin.body.paymentStatus);
+      return admin.body;
+    };
+    const filtered = async (paymentStatus: string, expectedTotal: number) => {
+      const [admin, parent] = await Promise.all([
+        api()
+          .get(adminBase)
+          .query({ paymentStatus, studentId: f.children[0].id, limit: 1 })
+          .auth(f.operator, { type: 'bearer' })
+          .expect(200),
+        api()
+          .get(`${base}/invoices`)
+          .query({ paymentStatus, studentId: f.children[0].id, limit: 1 })
+          .auth(f.mother.token, { type: 'bearer' })
+          .expect(200),
+      ]);
+      for (const response of [admin, parent]) {
+        expect(response.body.meta.total).toBe(expectedTotal);
+        if (expectedTotal) {
+          expect(response.body.data[0]).toMatchObject({ paymentStatus });
+          if (paymentStatus !== 'overdue')
+            expect(response.body.data[0].id).toBe(f.first.id);
+        }
+      }
+      const summary = await api()
+        .get(`${adminBase}/summary`)
+        .query({ studentId: f.children[0].id, paymentStatus })
+        .auth(f.operator, { type: 'bearer' })
+        .expect(200);
+      expect(summary.body.paymentStatusCounts[paymentStatus]).toBe(
+        expectedTotal,
+      );
+      expect(
+        Object.values(summary.body.paymentStatusCounts).reduce(
+          (total: number, value) => total + Number(value),
+          0,
+        ),
+      ).toBe(summary.body.total);
+    };
+    expect(await detail()).toMatchObject({
+      status: 'unpaid',
+      paymentStatus: 'unpaid',
+    });
+    await filtered('unpaid', 1);
+    const submitted = await f.submit().expect(201);
+    expect(await detail()).toMatchObject({
+      status: 'unpaid',
+      paymentStatus: 'verifying',
+    });
+    await filtered('verifying', 1);
+    await filtered('unpaid', 0);
+    const history = await api()
+      .get(`${adminBase}/${f.first.id}/payment-submissions`)
+      .auth(f.operator, { type: 'bearer' })
+      .expect(200);
+    expect(history.body.data).toHaveLength(1);
+    expect(history.body.data[0]).toMatchObject({
+      id: submitted.body.id,
+      invoiceId: f.first.id,
+      status: 'pending',
+    });
+    expect(history.body.data[0]).not.toHaveProperty('proofKey');
+    await api()
+      .get(
+        `${adminBase}/${f.first.id}/payment-submissions/${submitted.body.id}/proof`,
+      )
+      .auth(f.operator, { type: 'bearer' })
+      .expect(200);
+    await f
+      .review(f.first, submitted.body.id, 'rejections')
+      .send({ reason: 'Dana belum masuk' })
+      .expect(201);
+    expect(await detail()).toMatchObject({
+      status: 'unpaid',
+      paymentStatus: 'rejected',
+    });
+    await filtered('rejected', 1);
+    await filtered('verifying', 0);
+    await db.manager.update(
+      InvoiceEntity,
+      { id: f.first.id },
+      { dueDate: '2020-01-15' },
+    );
+    expect(await detail()).toMatchObject({
+      status: 'overdue',
+      paymentStatus: 'rejected',
+    });
+    await filtered('rejected', 1);
+    await filtered('overdue', 1);
+    const resubmitted = await f.submit().expect(201);
+    expect(await detail()).toMatchObject({
+      status: 'overdue',
+      paymentStatus: 'verifying',
+    });
+    await filtered('verifying', 1);
+    await filtered('rejected', 0);
+    await f.review(f.first, resubmitted.body.id).expect(201);
+    const paid = await detail();
+    expect(paid).toMatchObject({ status: 'paid', paymentStatus: 'paid' });
+    expect(paid.payments).toHaveLength(1);
+    await filtered('paid', 1);
+    await filtered('verifying', 0);
+    await api()
+      .post(
+        `${adminBase}/${f.first.id}/payments/${paid.payments[0].id}/reversals`,
+      )
+      .auth(f.operator, { type: 'bearer' })
+      .send({ version: paid.version, reason: 'Koreksi pencatatan' })
+      .expect(201);
+    expect(await detail()).toMatchObject({
+      status: 'overdue',
+      paymentStatus: 'overdue',
+    });
+    await filtered('overdue', 2);
+    await api()
+      .get(`${adminBase}/${randomUUID()}/payment-submissions`)
+      .auth(f.operator, { type: 'bearer' })
+      .expect(404);
+    await api()
+      .get(adminBase)
+      .query({ paymentStatus: 'approved' })
+      .auth(f.operator, { type: 'bearer' })
+      .expect(400);
+  });
+
+  it('isolates invoice proof history by tenant', async () => {
+    const local = await fixture();
+    const foreign = await fixture();
+    await foreign.submit().expect(201);
+    await api()
+      .get(`/api/v1/invoices/${foreign.first.id}/payment-submissions`)
+      .auth(local.operator, { type: 'bearer' })
+      .expect(404);
+    await api()
+      .get('/api/v1/invoices')
+      .query({ paymentStatus: 'verifying' })
+      .auth(local.operator, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) => expect(body.meta.total).toBe(0));
   });
 
   it('requires a rejection reason, preserves rejected proofs and permits a new submission', async () => {

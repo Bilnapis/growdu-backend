@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { InvoiceBankAccountDto } from './invoice-input.dto.js';
+import {
+  invoicePaymentStatuses,
+  type InvoicePaymentStatus,
+} from '../invoice-payment-status.js';
 import type {
   InvoiceBankAccount,
   InvoiceItemKind,
@@ -43,7 +47,12 @@ export class InvoiceSnapshotResponseDto {
   @ApiProperty({ type: String, nullable: true }) parentEmail: string | null;
   @ApiProperty({ type: [InvoiceGroupResponseDto] })
   groups: InvoiceGroupResponseDto[];
-  @ApiProperty({ type: InvoiceBankAccountDto, nullable: true })
+  @ApiProperty({
+    type: InvoiceBankAccountDto,
+    nullable: true,
+    description:
+      'Rekening tersimpan; invoice belum lunas tanpa rekening memakai rekening bimbel terbaru.',
+  })
   bankAccount: InvoiceBankAccount | null;
 }
 export class InvoiceListResponseDto {
@@ -61,6 +70,12 @@ export class InvoiceListResponseDto {
   @ApiProperty({ format: 'date' }) suspensionDate: string;
   @ApiProperty() total: number;
   @ApiProperty({ enum: ['paid', 'unpaid', 'overdue'] }) status: InvoiceStatus;
+  @ApiProperty({
+    enum: invoicePaymentStatuses,
+    description:
+      'Status alur pembayaran: lunas, bukti terbaru pending, bukti terbaru ditolak, lalu status jatuh tempo. Status tagihan tetap tersedia pada status.',
+  })
+  paymentStatus: InvoicePaymentStatus;
   @ApiProperty() version: number;
   @ApiProperty() updatedAt: Date;
 }
@@ -103,7 +118,16 @@ export class InvoiceDetailResponseDto extends InvoiceListResponseDto {
   @ApiProperty() billingBlocked: boolean;
   @ApiProperty({ enum: ['active', 'inactive'] }) studentStatus: string;
 }
+export class InvoicePaymentStatusCountsDto {
+  @ApiProperty() unpaid: number;
+  @ApiProperty() verifying: number;
+  @ApiProperty() paid: number;
+  @ApiProperty() rejected: number;
+  @ApiProperty() overdue: number;
+}
 export class InvoiceSummaryResponseDto {
+  @ApiProperty({ type: InvoicePaymentStatusCountsDto })
+  paymentStatusCounts: InvoicePaymentStatusCountsDto;
   @ApiProperty() totalAmount: number;
   @ApiProperty({
     description:

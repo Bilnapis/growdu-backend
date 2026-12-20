@@ -52,6 +52,7 @@ function exampleInvoice(): InvoiceDetailResponseDto {
     groups: [],
     total: 450_000,
     status: 'unpaid',
+    paymentStatus: 'unpaid',
     version: 1,
     updatedAt: new Date('2026-11-01T00:00:00+07:00'),
     snapshot: {

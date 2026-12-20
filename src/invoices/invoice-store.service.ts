@@ -13,8 +13,12 @@ import {
   InvoiceSettingsEntity,
   type InvoiceSnapshot,
 } from './entities/invoice.entity.js';
-import { PaymentSubmissionEntity } from './entities/payment-submission.entity.js';
+import {
+  PaymentSubmissionEntity,
+  type SubmissionStatus,
+} from './entities/payment-submission.entity.js';
 import { invoiceStatus } from './invoice-rules.js';
+import { invoicePaymentStatus } from './invoice-payment-status.js';
 import type {
   InvoiceDetailResponseDto,
   InvoiceListResponseDto,
@@ -50,6 +54,18 @@ export class InvoiceStore {
     });
     if (!student) throw new NotFoundException('Siswa tidak ditemukan.');
     return student;
+  }
+
+  async paymentAccount(
+    invoice: InvoiceEntity,
+    manager = this.db.manager,
+  ): Promise<InvoiceSnapshot['bankAccount']> {
+    if (invoice.snapshot.bankAccount || invoice.paidAt)
+      return invoice.snapshot.bankAccount;
+    const settings = await manager.findOneBy(InvoiceSettingsEntity, {
+      tenantId: invoice.tenantId,
+    });
+    return settings?.bankAccount ?? null;
   }
 
   async invoice(
@@ -220,7 +236,27 @@ export class InvoiceStore {
     };
   }
 
-  listItem(invoice: InvoiceEntity): InvoiceListResponseDto {
+  async submissionStatuses(tenantId: string, invoices: InvoiceEntity[]) {
+    if (!invoices.length) return new Map<string, SubmissionStatus>();
+    const submissions = await this.db
+      .getRepository(PaymentSubmissionEntity)
+      .createQueryBuilder('s')
+      .select(['s.id', 's.invoiceId', 's.status'])
+      .where('s.tenant_id=:tenant AND s.invoice_id IN (:...ids)', {
+        tenant: tenantId,
+        ids: invoices.map((invoice) => invoice.id),
+      })
+      .andWhere(
+        's.id=(SELECT latest.id FROM invoice_payment_submissions latest WHERE latest.tenant_id=s.tenant_id AND latest.invoice_id=s.invoice_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)',
+      )
+      .getMany();
+    return new Map(submissions.map((s) => [s.invoiceId, s.status]));
+  }
+
+  listItem(
+    invoice: InvoiceEntity,
+    submissionStatus: SubmissionStatus | null = null,
+  ): InvoiceListResponseDto {
     return {
       id: invoice.id,
       studentId: invoice.studentId,
@@ -233,6 +269,7 @@ export class InvoiceStore {
       suspensionDate: invoice.suspensionDate,
       total: invoice.total,
       status: invoiceStatus(invoice),
+      paymentStatus: invoicePaymentStatus(invoice, submissionStatus),
       version: invoice.version,
       updatedAt: invoice.updatedAt,
     };
@@ -243,7 +280,7 @@ export class InvoiceStore {
     id: string,
   ): Promise<InvoiceDetailResponseDto> {
     const invoice = await this.invoice(tenantId, id);
-    const [items, payments, events, student] = await Promise.all([
+    const [items, payments, events, student, submissions] = await Promise.all([
       this.db.manager.find(InvoiceItemEntity, {
         where: { tenantId, invoiceId: id },
         order: { sortOrder: 'ASC' },
@@ -260,10 +297,14 @@ export class InvoiceStore {
         tenantId,
         id: invoice.studentId,
       }),
+      this.submissionStatuses(tenantId, [invoice]),
     ]);
     return {
-      ...this.listItem(invoice),
-      snapshot: invoice.snapshot,
+      ...this.listItem(invoice, submissions.get(id) ?? null),
+      snapshot: {
+        ...invoice.snapshot,
+        bankAccount: await this.paymentAccount(invoice),
+      },
       items: items.map((item) => ({
         id: item.id,
         kind: item.kind,

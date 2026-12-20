@@ -32,6 +32,10 @@ import type {
 } from './dto/invoice-response.dto.js';
 import { InvoiceStore } from './invoice-store.service.js';
 import { invoiceTotal } from './invoice-rules.js';
+import {
+  filterInvoicePaymentStatus,
+  selectInvoicePaymentStatus,
+} from './invoice-payment-status.js';
 
 @Injectable()
 export class InvoicesService {
@@ -69,6 +73,8 @@ export class InvoicesService {
           { today: jakartaDate() },
         );
     }
+    if (includeStatus && query.paymentStatus)
+      filterInvoicePaymentStatus(qb, 'invoice', query.paymentStatus);
     return qb;
   }
 
@@ -79,8 +85,11 @@ export class InvoicesService {
       .skip((query.page - 1) * query.limit)
       .take(query.limit)
       .getManyAndCount();
+    const submissions = await this.store.submissionStatuses(tenantId, items);
     return {
-      data: items.map((i) => this.store.listItem(i)),
+      data: items.map((i) =>
+        this.store.listItem(i, submissions.get(i.id) ?? null),
+      ),
       meta: createPaginationMeta(query.page, query.limit, total),
     };
   }
@@ -89,7 +98,9 @@ export class InvoicesService {
     tenantId: string,
     query: InvoiceQueryDto,
   ): Promise<InvoiceSummaryResponseDto> {
-    const raw = await this.query(tenantId, query, false)
+    const builder = this.query(tenantId, query, false);
+    const paymentStatus = selectInvoicePaymentStatus(builder, 'invoice');
+    const raw = await builder
       .select('COUNT(*)', 'total')
       .addSelect('COALESCE(SUM(invoice.total),0)', 'totalAmount')
       .addSelect(
@@ -113,6 +124,22 @@ export class InvoicesService {
         'COALESCE(SUM(invoice.paid_at IS NULL AND invoice.due_date<:today),0)',
         'overdue',
       )
+      .addSelect(
+        `COALESCE(SUM((${paymentStatus})='unpaid'),0)`,
+        'workflowUnpaid',
+      )
+      .addSelect(
+        `COALESCE(SUM((${paymentStatus})='verifying'),0)`,
+        'workflowVerifying',
+      )
+      .addSelect(
+        `COALESCE(SUM((${paymentStatus})='rejected'),0)`,
+        'workflowRejected',
+      )
+      .addSelect(
+        `COALESCE(SUM((${paymentStatus})='overdue'),0)`,
+        'workflowOverdue',
+      )
       .setParameter('today', jakartaDate())
       .getRawOne<{
         total: string;
@@ -123,6 +150,10 @@ export class InvoicesService {
         paid: string;
         unpaid: string;
         overdue: string;
+        workflowUnpaid: string;
+        workflowVerifying: string;
+        workflowRejected: string;
+        workflowOverdue: string;
       }>();
     const unpaid = Number(raw?.unpaid ?? 0),
       overdue = Number(raw?.overdue ?? 0);
@@ -136,6 +167,13 @@ export class InvoicesService {
       unpaid,
       overdue,
       pending: unpaid + overdue,
+      paymentStatusCounts: {
+        unpaid: Number(raw?.workflowUnpaid ?? 0),
+        verifying: Number(raw?.workflowVerifying ?? 0),
+        paid: Number(raw?.paid ?? 0),
+        rejected: Number(raw?.workflowRejected ?? 0),
+        overdue: Number(raw?.workflowOverdue ?? 0),
+      },
     };
   }
 

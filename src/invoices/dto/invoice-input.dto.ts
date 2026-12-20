@@ -19,6 +19,10 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
+import {
+  invoicePaymentStatuses,
+  type InvoicePaymentStatus,
+} from '../invoice-payment-status.js';
 import type {
   InvoiceItemKind,
   InvoiceStatus,
@@ -37,6 +41,10 @@ export class InvoiceQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['paid', 'unpaid', 'overdue'])
   status?: InvoiceStatus;
+  @ApiPropertyOptional({ enum: invoicePaymentStatuses })
+  @IsOptional()
+  @IsIn(invoicePaymentStatuses)
+  paymentStatus?: InvoicePaymentStatus;
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()

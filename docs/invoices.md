@@ -5,7 +5,22 @@ akses dibatasi tenant, termasuk PDF dan bukti pembayaran.
 
 Orang tua mengakses invoice anak melalui [Portal orang tua](parent-portal.md).
 Pengiriman bukti tidak langsung melunasi invoice. Owner atau operator dengan
-izin `invoices` memeriksa pengajuan pada tab **Verifikasi pembayaran**.
+izin `invoices` memeriksa bukti, menyetujui pelunasan, atau menolak dengan alasan
+melalui **Detail Invoice → Verifikasi Pembayaran**. Tombol tersebut membuka
+modal yang menampilkan informasi pembayaran, bagian **Bukti Pembayaran**, serta
+tombol **Setujui Pembayaran** dan **Tolak Pembayaran**. Gambar bukti dimuat otomatis
+di dalam modal yang sama; penolakan memerlukan alasan sebelum dikirim.
+Verifikasi dilakukan melalui detail invoice terkait. Ketika bukti sedang
+diverifikasi, aksi pembayaran pada daftar invoice membuka modal verifikasi
+di detail invoice tersebut.
+
+Status alur pembayaran pada daftar dan detail admin/orang tua:
+**Belum Bayar → Sedang Diverifikasi → Lunas / Ditolak**. Bukti yang ditolak dapat
+dikirim ulang sehingga kembali **Sedang Diverifikasi**. Invoice tanpa bukti aktif
+yang belum lunas menjadi **Terlambat** setelah jatuh tempo WIB. Selama bukti
+pending atau ditolak, status utama tetap **Sedang Diverifikasi** atau **Ditolak**;
+detail admin tetap menjelaskan tunggakan jika jatuh tempo sudah lewat. Pengajuan
+tidak menghentikan perhitungan tunggakan atau membuka blokir SPP.
 
 ## Pengaturan awal
 
@@ -63,7 +78,19 @@ menggunakan status efektif, sedangkan jadwal dan presensi lama tetap tersimpan.
   dilewati. Generate per siswa tidak merekonsiliasi status siswa lain.
 - Invoice menyimpan snapshot identitas, wali, kelompok, rekening, tarif,
   jatuh tempo, dan tenggang. Perubahan master berlaku pada invoice berikutnya.
+  Khusus rekening kosong pada invoice belum lunas, detail admin/orang tua dan PDF
+  memakai rekening bimbel terbaru. Rekening yang sudah tersimpan dan invoice lunas
+  tidak berubah. Rekening pengganti disimpan pada invoice saat bukti transfer
+  diajukan atau pembayaran transfer dicatat, dalam transaksi yang sama, agar
+  tujuan transfer tetap konsisten selama verifikasi dan setelah pelunasan.
 - Status publik: `paid`, `unpaid`, `overdue`. `overdue` dihitung dari tanggal WIB.
+  Field tambahan `paymentStatus` menyajikan alur UI: `unpaid`, `verifying`, `paid`,
+  `rejected`, `overdue`, berdasarkan pelunasan dan pengajuan bukti terbaru.
+  Filter `paymentStatus` tersedia pada daftar admin dan orang tua, diterapkan
+  sebelum pagination. Filter `status` lama tetap tersedia untuk status tagihan.
+  Ringkasan UI memakai `paymentStatusCounts` agar setiap invoice dihitung tepat
+  satu kali di antara lima status tersebut. Angka finansial lama tetap menghitung
+  seluruh invoice belum lunas, termasuk bukti pending atau ditolak.
   Ringkasan memisahkan belum bayar dan terlambat; pending adalah jumlah keduanya.
   Ringkasan mengikuti pencarian/periode/kelompok/siswa dan mengabaikan filter status.
 - Rincian terdiri dari tepat satu `tuition`, ditambah `charge` dan/atau `discount`.
@@ -81,25 +108,27 @@ menggunakan status efektif, sedangkan jadwal dan presensi lama tetap tersimpan.
 
 Kontrak lengkap tersedia pada Swagger, tag **Invoices**. Prefix default `/api/v1`:
 
-| Endpoint                                           | Kegunaan                                                                           |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `GET /invoices`                                    | List: page, limit, search, period YYYY-MM, status, groupId, studentId              |
-| `GET /invoices/summary`                            | Total nominal dan jumlah per status                                                |
-| `GET /invoices/options`                            | Pilihan filter kelompok dari tenant                                                |
-| `GET /invoices/student-options`                    | Pilihan siswa aktif: pagination dan pencarian nama/NIS; memakai izin menu invoices |
-| `GET/PATCH /invoices/settings`                     | dueDay (1–31), graceDays (0–90)                                                    |
-| `GET/PATCH /invoices/students/:id/billing-profile` | monthlyFee (1–1 miliar rupiah atau null), nextInvoicePeriod                        |
-| `POST /invoices/generations`                       | Generate bulan berjalan, dueDate opsional; studentId opsional untuk satu siswa     |
-| `GET /invoices/:id`                                | Detail, item, pembayaran, dan audit                                                |
-| `PATCH /invoices/:id/items`                        | version dan array items                                                            |
-| `POST /invoices/:id/payments`                      | JSON atau multipart; requestId, version, paidAt, method, reference?, note?, file?  |
-| `POST /invoices/:id/payments/:paymentId/reversals` | version dan reason                                                                 |
-| `GET /invoices/:id/payments/:paymentId/proof`      | Gambar privat, wajib autentikasi                                                   |
-| `GET /invoices/:id/pdf`                            | Download PDF                                                                       |
-| `GET/PATCH /tenants/me/invoice-payment-account`    | Owner: rekening tujuan invoice berikutnya                                          |
+| Endpoint                                           | Kegunaan                                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /invoices`                                    | List: page, limit, search, period YYYY-MM, status, groupId, studentId                 |
+| `GET /invoices/summary`                            | Total nominal dan jumlah per status                                                   |
+| `GET /invoices/options`                            | Pilihan filter kelompok dari tenant                                                   |
+| `GET /invoices/student-options`                    | Pilihan siswa aktif: pagination dan pencarian nama/NIS; memakai izin menu invoices    |
+| `GET/PATCH /invoices/settings`                     | dueDay (1–31), graceDays (0–90)                                                       |
+| `GET/PATCH /invoices/students/:id/billing-profile` | monthlyFee (1–1 miliar rupiah atau null), nextInvoicePeriod                           |
+| `POST /invoices/generations`                       | Generate bulan berjalan, dueDate opsional; studentId opsional untuk satu siswa        |
+| `GET /invoices/:id`                                | Detail, item, pembayaran, dan audit                                                   |
+| `GET /invoices/:id/payment-submissions`            | Riwayat bukti invoice terkait; pagination dan filter status pengajuan                 |
+| `PATCH /invoices/:id/items`                        | version dan array items                                                               |
+| `POST /invoices/:id/payments`                      | JSON atau multipart; requestId, version, paidAt, method, reference?, note?, file?     |
+| `POST /invoices/:id/payments/:paymentId/reversals` | version dan reason                                                                    |
+| `GET /invoices/:id/payments/:paymentId/proof`      | Gambar privat, wajib autentikasi                                                      |
+| `GET /invoices/:id/pdf`                            | Download PDF                                                                          |
+| `GET/PATCH /tenants/me/invoice-payment-account`    | Owner: rekening tujuan invoice baru dan pengganti rekening kosong invoice belum lunas |
 
 `method` bernilai `cash` atau `bank_transfer`. Transfer hanya tersedia jika
-invoice menyimpan rekening tujuan. Bukti opsional: satu file JPG/PNG, maksimal 5 MB.
+invoice memiliki rekening tersimpan atau rekening pengganti dari pengaturan bimbel.
+Bukti opsional: satu file JPG/PNG, maksimal 5 MB.
 
 Endpoint owner `POST /students/registrations` dan
 `PATCH /students/:id/registration` menerima `monthlyFee` opsional, bilangan bulat
@@ -118,7 +147,8 @@ PDF invoice memakai layout A4: identitas lembaga di kiri dan judul di kanan kop.
 Nomor, tanggal, dan jatuh tempo tersusun horizontal dalam tiga kolom di bawah kop,
 dengan label tebal di atas nilainya. Berikutnya penerima, tabel rincian, ringkasan tagihan, catatan/rekening,
 dan ruang tanda tangan administrasi. Identitas serta rekening berasal dari
-snapshot invoice. Pembayaran yang dibatalkan tidak mengurangi sisa tagihan;
+snapshot invoice, dengan pengganti rekening kosong untuk invoice belum lunas
+seperti aturan di atas. Pembayaran yang dibatalkan tidak mengurangi sisa tagihan;
 invoice lunas menampilkan sisa Rp 0. Potongan ditampilkan sebagai nominal negatif.
 Tabel panjang berlanjut ke halaman berikutnya dengan header tabel berulang.
 Alamat lembaga yang terlalu panjang untuk header ditampilkan penuh di bawahnya.

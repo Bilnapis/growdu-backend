@@ -10,7 +10,7 @@ import {
   InvoiceItemEntity,
   InvoicePaymentEntity,
 } from './entities/invoice.entity.js';
-import { PaymentSubmissionEntity } from './entities/payment-submission.entity.js';
+import { filterInvoicePaymentStatus } from './invoice-payment-status.js';
 import type { ParentInvoiceDetailDto } from './dto/parent-invoice-response.dto.js';
 
 @Injectable()
@@ -19,21 +19,6 @@ export class ParentInvoicesService {
     private readonly store: InvoiceStore,
     private readonly access: ParentAccessService,
   ) {}
-
-  private async statuses(user: AuthenticatedUser, rows: InvoiceEntity[]) {
-    if (!rows.length) return [];
-    return this.store.db
-      .getRepository(PaymentSubmissionEntity)
-      .createQueryBuilder('s')
-      .where('s.tenant_id=:tenant AND s.invoice_id IN (:...ids)', {
-        tenant: user.tenantId,
-        ids: rows.map((i) => i.id),
-      })
-      .andWhere(
-        's.id=(SELECT latest.id FROM invoice_payment_submissions latest WHERE latest.tenant_id=s.tenant_id AND latest.invoice_id=s.invoice_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)',
-      )
-      .getMany();
-  }
 
   async list(user: AuthenticatedUser, q: ParentInvoicesQueryDto) {
     const ids = await this.access.studentIds(user, q.studentId);
@@ -51,19 +36,23 @@ export class ParentInvoicesService {
         `i.paid_at IS NULL AND i.due_date ${q.status === 'overdue' ? '<' : '>='} :today`,
         { today: jakartaDate() },
       );
+    if (q.paymentStatus) filterInvoicePaymentStatus(qb, 'i', q.paymentStatus);
     const [rows, total] = await qb
-      .orderBy('(i.paid_at IS NOT NULL)', 'ASC')
-      .addOrderBy('i.due_date', 'ASC')
+      .addSelect('(i.paid_at IS NOT NULL)', 'isPaid')
+      .orderBy('isPaid', 'ASC')
+      .addOrderBy('i.dueDate', 'ASC')
       .addOrderBy('i.id', 'ASC')
       .skip((q.page - 1) * q.limit)
       .take(q.limit)
       .getManyAndCount();
-    const submissions = await this.statuses(user, rows);
+    const submissions = await this.store.submissionStatuses(
+      user.tenantId,
+      rows,
+    );
     return {
       data: rows.map((i) => ({
-        ...this.store.listItem(i),
-        submissionStatus:
-          submissions.find((s) => s.invoiceId === i.id)?.status ?? null,
+        ...this.store.listItem(i, submissions.get(i.id) ?? null),
+        submissionStatus: submissions.get(i.id) ?? null,
       })),
       meta: createPaginationMeta(q.page, q.limit, total),
     };
@@ -92,15 +81,15 @@ export class ParentInvoicesService {
         where: { tenantId: user.tenantId, invoiceId: id },
         order: { createdAt: 'DESC' },
       }),
-      this.statuses(user, [invoice]),
+      this.store.submissionStatuses(user.tenantId, [invoice]),
     ]);
     return {
-      ...this.store.listItem(invoice),
+      ...this.store.listItem(invoice, submissions.get(id) ?? null),
       tenantName: invoice.snapshot.tenantName,
       studentCode: invoice.snapshot.studentCode,
-      bankAccount: invoice.snapshot.bankAccount,
+      bankAccount: await this.store.paymentAccount(invoice),
       billingBlocked: student.billingBlocked,
-      submissionStatus: submissions[0]?.status ?? null,
+      submissionStatus: submissions.get(id) ?? null,
       items: items.map((i) => ({
         id: i.id,
         kind: i.kind,

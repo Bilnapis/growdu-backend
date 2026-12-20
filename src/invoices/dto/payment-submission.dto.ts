@@ -1,12 +1,22 @@
-import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  IntersectionType,
+  PartialType,
+  PickType,
+} from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 import { RecordInvoicePaymentDto } from './invoice-input.dto.js';
 import { ParentCollectionQueryDto } from '../../parents/dto/parent-portal-query.dto.js';
 import type { SubmissionStatus } from '../entities/payment-submission.entity.js';
 
-export class CreatePaymentSubmissionDto extends PickType(
-  RecordInvoicePaymentDto,
-  ['requestId', 'version', 'paidAt', 'reference', 'note'] as const,
+// Accept optional legacy fields for older clients; submission time comes from
+// the server and reference/note are no longer recorded for parent submissions.
+export class CreatePaymentSubmissionDto extends IntersectionType(
+  PickType(RecordInvoicePaymentDto, ['requestId', 'version'] as const),
+  PartialType(
+    PickType(RecordInvoicePaymentDto, ['paidAt', 'reference', 'note'] as const),
+  ),
 ) {}
 
 export class SubmissionQueryDto extends ParentCollectionQueryDto {
@@ -25,7 +35,8 @@ export class PaymentSubmissionResponseDto {
   @ApiProperty() studentId: string;
   @ApiProperty() studentName: string;
   @ApiProperty() amount: number;
-  @ApiProperty() paidAt: Date;
+  @ApiProperty({ description: 'Waktu pengiriman bukti yang dicatat server.' })
+  paidAt: Date;
   @ApiProperty({ type: String, nullable: true }) reference: string | null;
   @ApiProperty({ type: String, nullable: true }) note: string | null;
   @ApiProperty() proofName: string;

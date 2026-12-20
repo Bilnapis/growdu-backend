@@ -175,6 +175,15 @@ export class PaymentSubmissionsController {
   list(@CurrentUser() u: AuthenticatedUser, @Query() q: SubmissionQueryDto) {
     return this.submissions.list(u, q);
   }
+  @Get(':id/payment-submissions')
+  @ApiPaginatedResponse(PaymentSubmissionResponseDto)
+  history(
+    @CurrentUser() u: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() q: SubmissionQueryDto,
+  ) {
+    return this.submissions.list(u, q, id);
+  }
   @Get(':id/payment-submissions/:submissionId/proof')
   @ApiProduces('image/png', 'image/jpeg')
   @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })
