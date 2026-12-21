@@ -68,7 +68,13 @@ export class ParentReportsController {
     @Res() res: Response,
   ) {
     const detail = await this.reports.detail(u, studentId, groupId, q.period);
-    const pdf = await this.pdf.render(detail, groupId, q.period, studentId);
+    const pdf = await this.pdf.render(
+      u.tenantId,
+      detail,
+      groupId,
+      q.period,
+      studentId,
+    );
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader(
       'Content-Disposition',

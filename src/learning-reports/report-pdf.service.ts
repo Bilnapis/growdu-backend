@@ -1,32 +1,39 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { DataSource } from 'typeorm';
+import appConfig from '../config/app.config.js';
+import { loadTenantPdfLogo } from '../common/pdf/tenant-pdf-logo.js';
+import { TenantEntity } from '../tenants/entities/tenant.entity.js';
 import PDFDocument from 'pdfkit';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { ReportsService } from './reports.service.js';
-import type {
-  ReportContent,
-  ReportNote,
-  ReportSnapshot,
-} from './report-types.js';
-import { attendance, studentProjection } from './report-rules.js';
+import { studentProjection } from './report-rules.js';
+import {
+  renderLearningReport,
+  type ReportPdfSection,
+} from './report-pdf-layout.js';
 
 type PdfReport = {
   status: string;
   published: number;
   required: number;
   contributions: {
-    published: {
-      snapshot: ReportSnapshot | null;
-      notes: ReportNote[];
-      content: ReportContent;
-      number: number;
-      publishedAt: Date | null;
-    } | null;
+    published:
+      | (Omit<ReportPdfSection, 'snapshot'> & {
+          snapshot: ReportPdfSection['snapshot'] | null;
+        })
+      | null;
   }[];
 };
 
 @Injectable()
 export class ReportPdfService {
-  constructor(private readonly reports: ReportsService) {}
+  constructor(
+    private readonly reports: ReportsService,
+    private readonly db: DataSource,
+    @Inject(appConfig.KEY)
+    private readonly config: ConfigType<typeof appConfig>,
+  ) {}
   async generate(
     user: AuthenticatedUser,
     groupId: string,
@@ -34,10 +41,11 @@ export class ReportPdfService {
     studentId?: string,
   ) {
     const detail = await this.reports.detail(user, groupId, period);
-    return this.render(detail, groupId, period, studentId);
+    return this.render(user.tenantId, detail, groupId, period, studentId);
   }
 
   async render(
+    tenantId: string,
     detail: PdfReport,
     groupId: string,
     period: string,
@@ -54,7 +62,6 @@ export class ReportPdfService {
               ...projected,
               content: c.published.content,
               number: c.published.number,
-              publishedAt: c.published.publishedAt,
             },
           ]
         : [];
@@ -64,12 +71,18 @@ export class ReportPdfService {
       throw new NotFoundException(
         'Belum ada laporan terbit untuk kelompok atau siswa ini.',
       );
-    const student = first.snapshot.sessions
-      .flatMap((s) => s.students)
-      .find((s) => s.id === studentId);
+    const tenant = await this.db.manager.findOne(TenantEntity, {
+      where: { id: tenantId },
+      select: { primaryColor: true, logoUrl: true },
+    });
+    const logo = await loadTenantPdfLogo(
+      tenant?.logoUrl ?? null,
+      this.config.publicBaseUrl,
+    );
     const doc = new PDFDocument({
       size: 'A4',
-      margin: 48,
+      margins: { top: 48, bottom: 24, left: 64, right: 64 },
+      bufferPages: true,
       info: {
         Title: 'Laporan Perkembangan ' + period,
         Author: first.snapshot.tenantName,
@@ -81,78 +94,17 @@ export class ReportPdfService {
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
     });
-    doc.font('Helvetica-Bold').fontSize(20).text(first.snapshot.tenantName);
-    doc.moveDown().fontSize(16).text('Laporan Perkembangan Belajar');
-    doc
-      .font('Helvetica')
-      .fontSize(11)
-      .text(first.snapshot.groupName + ' / ' + period);
-    doc.text(
-      student
-        ? student.name + ' / ' + student.school + ' / ' + student.educationLevel
-        : 'Untuk internal - laporan kelompok',
-    );
-    doc.text(
-      detail.status === 'published'
-        ? 'Terbit lengkap'
-        : 'Terbit sebagian: ' +
-            detail.published +
-            '/' +
-            detail.required +
-            ' tentor',
-    );
-    for (const section of sections) {
-      doc.moveDown();
-      if (doc.y > 620) doc.addPage();
-      doc.font('Helvetica-Bold').fontSize(13).text(section.snapshot.tutorName);
-      doc
-        .font('Helvetica')
-        .fontSize(10)
-        .text(section.snapshot.subject + ' / Versi ' + section.number);
-      for (const [label, value] of [
-        ['Materi pembelajaran', section.content.material],
-        ['Perkembangan dan penguasaan konsep', section.content.progress],
-        ['Peningkatan dan tindak lanjut', section.content.followUp],
-        ['Catatan untuk orang tua', section.content.parentNote],
-      ]) {
-        if (!value) continue;
-        if (doc.y > 660) doc.addPage();
-        doc.moveDown(0.6).font('Helvetica-Bold').text(label);
-        doc.font('Helvetica').text(value, { paragraphGap: 4 });
-      }
-      const counts = attendance(section.snapshot.sessions);
-      doc
-        .moveDown()
-        .font('Helvetica-Bold')
-        .text('Presensi: ' + counts.sessions + ' sesi');
-      doc
-        .font('Helvetica')
-        .text(
-          'Hadir ' +
-            counts.present +
-            ' / Izin ' +
-            counts.excused +
-            ' / Sakit ' +
-            counts.sick +
-            ' / Alpa ' +
-            counts.absent +
-            ' / Kehadiran ' +
-            (counts.percentage ?? 0) +
-            '%',
-        );
-      for (const note of section.notes) {
-        const target = section.snapshot.sessions
-          .flatMap((s) => s.students)
-          .find((s) => s.id === note.studentId);
-        if (!target) continue;
-        if (doc.y > 660) doc.addPage();
-        doc
-          .moveDown()
-          .font('Helvetica-Bold')
-          .text('Catatan khusus: ' + target.name);
-        doc.font('Helvetica').text(note.note);
-      }
-    }
+    renderLearningReport(doc, {
+      sections,
+      snapshot: first.snapshot,
+      status: detail.status,
+      published: detail.published,
+      required: detail.required,
+      period,
+      studentId,
+      primaryColor: tenant?.primaryColor ?? '',
+      logo,
+    });
     doc.end();
     return {
       buffer: await completed,
