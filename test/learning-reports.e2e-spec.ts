@@ -261,7 +261,7 @@ describe('Learning reports API (MySQL)', () => {
       .expect(200)
       .expect((r) => expect(r.body.meta.total).toBe(0));
   });
-  it('protects own drafts, requires attendance, publishes partially, and retains the old version during revision', async () => {
+  it('allows tutors to publish their own drafts without attendance and keeps published revisions intact', async () => {
     const f = await fixture();
     await f.generate().expect(201);
     const tutorHeaders = auth(
@@ -288,6 +288,11 @@ describe('Learning reports API (MySQL)', () => {
       { id: f.sessions[0].id },
       { status: 'scheduled' },
     );
+    await db.manager.update(
+      ClassSessionStudentEntity,
+      { sessionId: f.sessions[0].id },
+      { status: null },
+    );
     await api()
       .patch('/api/v1/learning-reports/' + first.id)
       .set(tutorHeaders)
@@ -302,14 +307,9 @@ describe('Learning reports API (MySQL)', () => {
       .expect(200);
     await api()
       .post('/api/v1/learning-reports/' + first.id + '/publications')
-      .set(tutorHeaders)
+      .set(f.headers)
       .send({ version: 2 })
       .expect(400);
-    await db.manager.update(
-      ClassSessionEntity,
-      { id: f.sessions[0].id },
-      { status: 'completed' },
-    );
     await api()
       .post('/api/v1/learning-reports/' + first.id + '/publications')
       .set(tutorHeaders)
@@ -419,6 +419,12 @@ describe('Learning reports API (MySQL)', () => {
     expect(records.find((r) => r.number === 1)?.content.material).toBe(
       'Aljabar',
     );
+    expect(
+      records.find((r) => r.number === 1)?.snapshot?.sessions[0],
+    ).toMatchObject({
+      status: 'scheduled',
+      students: [{ status: null }, { status: null }],
+    });
     await api()
       .get('/api/v1/learning-reports/settings')
       .set(tutorHeaders)

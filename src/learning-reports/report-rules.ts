@@ -53,6 +53,7 @@ export function attendance(sessions: ReportSession[]) {
 export function readyToPublish(
   content: ReportContent,
   sessions: ReportSession[],
+  { requireAttendance = true } = {},
 ): boolean {
   return (
     Boolean(
@@ -63,9 +64,10 @@ export function readyToPublish(
     sessions.length > 0 &&
     sessions.every(
       (s) =>
-        s.status === 'completed' &&
         s.students.length > 0 &&
-        s.students.every((student) => student.status !== null),
+        (!requireAttendance ||
+          (s.status === 'completed' &&
+            s.students.every((student) => student.status !== null))),
     )
   );
 }

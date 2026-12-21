@@ -473,9 +473,17 @@ export class ReportsService {
         report.period,
       );
       const snapshot = scope.snapshots.get(report.tutorId);
-      if (!snapshot || !readyToPublish(revision.content, snapshot.sessions))
+      const requireAttendance = user.role !== 'tutor';
+      if (
+        !snapshot ||
+        !readyToPublish(revision.content, snapshot.sessions, {
+          requireAttendance,
+        })
+      )
         throw new BadRequestException(
-          'Lengkapi materi, perkembangan, tindak lanjut, dan presensi seluruh sesi sebelum menerbitkan.',
+          requireAttendance
+            ? 'Lengkapi materi, perkembangan, tindak lanjut, dan presensi seluruh sesi sebelum menerbitkan.'
+            : 'Lengkapi materi, perkembangan, dan tindak lanjut. Laporan harus memiliki sesi pada periode ini dengan daftar siswa.',
         );
       const notes = await m.findBy(LearningReportStudentNoteEntity, {
         revisionId: revision.id,

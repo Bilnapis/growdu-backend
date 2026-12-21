@@ -349,7 +349,9 @@ Verifikasi migration pada database sementara: `npm run migration:verify:payroll`
 Menu `/reports` (owner/operator dengan permission `reports`) dan `/tutor/reports`
 menyediakan laporan bulanan per kelompok, dengan kontribusi masing-masing tentor.
 Draft dapat disimpan sebelum lengkap. Penerbitan memerlukan evaluasi wajib dan
-presensi lengkap untuk seluruh sesi tentor yang tidak dibatalkan pada bulan itu.
+daftar siswa di setiap sesi yang tidak dibatalkan pada bulan itu. Tentor dapat
+menerbitkan laporan miliknya meski presensi belum tercatat. Owner/operator
+memerlukan presensi lengkap saat menerbitkan laporan.
 Kelompok berstatus Terbit sebagian sampai semua tentor yang ditugaskan selesai.
 
 Pengaturan Laporan menentukan tanggal pembuatan draft otomatis (1–31, default 1)

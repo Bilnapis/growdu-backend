@@ -86,7 +86,7 @@ describe('Learning report rules', () => {
     });
     expect(attendance([]).percentage).toBeNull();
   });
-  it('requires content, sessions, full rosters, and completed attendance to publish', () => {
+  it('requires content, sessions, and rosters even when attendance is optional', () => {
     const content = {
       material: 'Aljabar',
       progress: 'Baik',
@@ -112,6 +112,24 @@ describe('Learning report rules', () => {
           students: [{ ...snapshot.sessions[0].students[0], status: null }],
         },
       ]),
+    ).toBe(false);
+    const tutorPolicy = { requireAttendance: false };
+    const withoutAttendance = snapshot.sessions.slice(1);
+    expect(readyToPublish(content, withoutAttendance, tutorPolicy)).toBe(true);
+    expect(
+      readyToPublish(
+        { ...content, progress: '  ' },
+        withoutAttendance,
+        tutorPolicy,
+      ),
+    ).toBe(false);
+    expect(readyToPublish(content, [], tutorPolicy)).toBe(false);
+    expect(
+      readyToPublish(
+        content,
+        [{ ...withoutAttendance[0], students: [] }],
+        tutorPolicy,
+      ),
     ).toBe(false);
   });
   it('removes all other students and their notes before rendering a student PDF', () => {

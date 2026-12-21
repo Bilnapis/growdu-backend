@@ -152,6 +152,11 @@ export class ReportsController {
     return this.reports.save(user, id, dto);
   }
   @Post(':id/publications')
+  @ApiOperation({
+    summary: 'Terbitkan laporan kelompok',
+    description:
+      'Evaluasi wajib diisi dan setiap sesi harus memiliki daftar siswa. Tentor dapat menerbitkan laporannya meski presensi belum tercatat. Owner/operator memerlukan presensi lengkap.',
+  })
   @ApiCreatedResponse({ type: ReportMutationDto })
   publish(
     @CurrentUser() user: AuthenticatedUser,
