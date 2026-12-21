@@ -14,9 +14,6 @@ import {
 } from './report-pdf-layout.js';
 
 type PdfReport = {
-  status: string;
-  published: number;
-  required: number;
   contributions: {
     published:
       | (Omit<ReportPdfSection, 'snapshot'> & {
@@ -61,7 +58,6 @@ export class ReportPdfService {
             {
               ...projected,
               content: c.published.content,
-              number: c.published.number,
             },
           ]
         : [];
@@ -97,9 +93,6 @@ export class ReportPdfService {
     renderLearningReport(doc, {
       sections,
       snapshot: first.snapshot,
-      status: detail.status,
-      published: detail.published,
-      required: detail.required,
       period,
       studentId,
       primaryColor: tenant?.primaryColor ?? '',

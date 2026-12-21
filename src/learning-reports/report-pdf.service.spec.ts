@@ -60,13 +60,9 @@ describe('ReportPdfService', () => {
       const result = await service.render(
         'tenant-id',
         {
-          status: 'published',
-          required: 1,
-          published: 1,
           contributions: [
             {
               published: {
-                number: 1,
                 snapshot: {
                   tenantName: 'Bimbel GrowDu',
                   groupName: 'Kelompok A',
@@ -107,20 +103,28 @@ describe('ReportPdfService', () => {
       );
 
       const pages = pageText(result.buffer);
+      const reportText = pages.join(' ').replace(/\s+/g, ' ');
       expect(pages.length).toBeGreaterThan(1);
       expect(result.filename).toBe('laporan-2026-12-student-id.pdf');
+      expect(pages[0]).toContain('Desember 2026');
+      expect(reportText).not.toMatch(/Terbit lengkap|Terbit sebagian/);
       expect(pages[0]).toContain('Nadia Putri');
       expect(pages[0]).toContain('Nama Siswa');
-      expect(pages[0]).toContain('Tentor/Guru Les');
-      expect(pages[0]).toContain('Progres Belajar Siswa');
-      expect(pages.at(-1)).toContain('Ringkasan Presensi');
-      expect(pages.at(-1)).toContain('Saran/Masukan');
+      expect(pages[0]).toContain('Laporan Tentor 1: Rizka Putri');
+      expect(pages[0]).toContain('Mata Pelajaran');
+      expect(pages[0].replace(/\s+/g, ' ')).toContain(
+        'Perkembangan & penguasaan konsep',
+      );
+      expect(reportText).toContain('tindak lanjut');
+      expect(reportText).toContain('Catatan Orang Tua');
+      expect(reportText).toContain('Catatan Khusus');
+      expect(pages.at(-1)).toContain('Hadir: 1, Izin: 0, Sakit: 0, Alpha: 0');
       for (const [index, page] of pages.entries()) {
         expect(page).toContain(`${index + 1} / ${pages.length}`);
         expect(page).not.toMatch(/Siswa Lain|Catatan siswa lain/);
       }
-      expect(pages.join('\n')).toContain('Kalimat akhir.');
-      expect(pages.join('\n')).toContain('Aktif berdiskusi.');
+      expect(reportText).toContain('Kalimat akhir.');
+      expect(reportText).toContain('Aktif berdiskusi.');
     } finally {
       await module.close();
     }

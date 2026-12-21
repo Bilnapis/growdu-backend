@@ -11,15 +11,11 @@ export interface ReportPdfSection {
   snapshot: ReportSnapshot;
   notes: ReportNote[];
   content: ReportContent;
-  number: number;
 }
 
 interface ReportLayout {
   sections: ReportPdfSection[];
   snapshot: ReportSnapshot;
-  status: string;
-  published: number;
-  required: number;
   period: string;
   studentId?: string;
   primaryColor: string;
@@ -31,7 +27,7 @@ interface TextStyle {
   size?: number;
   color?: string;
   align?: 'left' | 'center' | 'right';
-  indent?: number;
+  lineGap?: number;
 }
 
 const compact = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -61,6 +57,12 @@ export function renderLearningReport(
   const labelWidth = 123;
   const valueIndent = labelWidth + 10;
   const small = { size: 8.5, color: colors.muted };
+  const cellPadding = 5;
+  const labelColumnWidth = 170;
+  const rowLabelStyle = { ...labelStyle, lineGap: 1 };
+  const rowValueStyle = { lineGap: 1 };
+  const labelCellWidth = labelColumnWidth - cellPadding * 2;
+  const valueCellWidth = width - labelColumnWidth - cellPadding * 2;
 
   const style = (options: TextStyle) =>
     doc
@@ -70,8 +72,7 @@ export function renderLearningReport(
   const height = (value: string, textWidth = width, options: TextStyle = {}) =>
     style(options).heightOfString(value, {
       width: textWidth,
-      lineGap,
-      indent: options.indent,
+      lineGap: options.lineGap ?? lineGap,
     });
   const write = (
     value: string,
@@ -82,9 +83,8 @@ export function renderLearningReport(
   ) => {
     style(options).text(value, x, y, {
       width: textWidth,
-      lineGap,
+      lineGap: options.lineGap ?? lineGap,
       align: options.align,
-      indent: options.indent,
     });
     return doc.y;
   };
@@ -100,70 +100,92 @@ export function renderLearningReport(
 
   let y = top;
   let activeTutor = '';
+  const continuedHeaderEnd = () =>
+    activeTutor ? top + 16 + height(activeTutor, width, small) : top + 11;
   const nextPage = () => {
     doc.addPage();
     write(title, left, top, width - 135, { ...heading, size: 9 });
     write(period, right - 125, top, 125, { ...small, align: 'right' });
-    const headerEnd = activeTutor
-      ? write(activeTutor, left, top + 16, width, small)
-      : top + 11;
+    if (activeTutor) write(activeTutor, left, top + 16, width, small);
+    const headerEnd = continuedHeaderEnd();
     rule(headerEnd + 8);
     y = headerEnd + 22;
   };
   const ensureSpace = (required: number) => {
     if (y + required > bottom) nextPage();
   };
-  const field = (label: string, value: string, narrative = false) => {
-    let remaining = value.trim();
-    if (!remaining) return;
-
-    const textX = narrative ? left : left + valueIndent;
-    const textWidth = right - textX;
-    let firstLineStyle = { indent: narrative ? valueIndent : 0 };
-    const minimum = Math.min(
-      height(remaining, textWidth, firstLineStyle),
-      height('Ag\nAg'),
-    );
-    ensureSpace(minimum + 1);
+  const field = (label: string, value: string) => {
+    const textWidth = width - valueIndent;
+    const fieldHeight = height(value, textWidth);
+    ensureSpace(fieldHeight);
     write(label, left, y, labelWidth, labelStyle);
     write(':', left + labelWidth, y, 10);
+    write(value, left + valueIndent, y, textWidth);
+    y += fieldHeight + 7;
+  };
 
+  const valueHeight = (value: string) =>
+    height(value, valueCellWidth, rowValueStyle);
+  const rowHeight = (label: string, value: string) =>
+    Math.max(height(label, labelCellWidth, rowLabelStyle), valueHeight(value)) +
+    cellPadding * 2;
+  const fitValue = (value: string, available: number) => {
+    if (valueHeight(value) <= available) return value.length;
+    let low = 1;
+    let high = value.length;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      if (valueHeight(value.slice(0, middle)) <= available) low = middle + 1;
+      else high = middle - 1;
+    }
+    if (!/\s/.test(value[high] ?? '')) {
+      const lastBreak = value.slice(0, high).search(/\s\S*$/);
+      if (lastBreak > 0) return lastBreak;
+    }
+    return high;
+  };
+  const row = (label: string, value: string) => {
+    let remaining = value.trim() || '-';
+    const fullHeight = rowHeight(label, remaining);
+    const freshPageHeight = bottom - continuedHeaderEnd() - 22;
+    if (fullHeight <= freshPageHeight) ensureSpace(fullHeight);
+
+    let rowLabel = label;
     while (remaining) {
-      const available = bottom - y - 1;
-      let end = remaining.length;
-      if (height(remaining, textWidth, firstLineStyle) > available) {
-        let low = 1;
-        let high = remaining.length;
-        while (low <= high) {
-          const middle = Math.floor((low + high) / 2);
-          if (
-            height(remaining.slice(0, middle), textWidth, firstLineStyle) <=
-            available
-          )
-            low = middle + 1;
-          else high = middle - 1;
-        }
-        end = high;
-        if (!/\s/.test(remaining[end] ?? '')) {
-          const lastBreak = remaining.slice(0, end).search(/\s\S*$/);
-          if (lastBreak > 0) end = lastBreak;
-        }
-      }
-      y = write(
-        remaining.slice(0, end).trimEnd(),
-        textX,
-        y,
-        textWidth,
-        firstLineStyle,
+      ensureSpace(rowHeight(rowLabel, 'Ag'));
+      const end = fitValue(remaining, bottom - y - cellPadding * 2);
+      const text = remaining.slice(0, end).trimEnd();
+      const drawnHeight = rowHeight(rowLabel, text);
+      doc
+        .save()
+        .strokeColor('#252525')
+        .lineWidth(0.65)
+        .rect(left, y, width, drawnHeight)
+        .moveTo(left + labelColumnWidth, y)
+        .lineTo(left + labelColumnWidth, y + drawnHeight)
+        .stroke()
+        .restore();
+      write(
+        rowLabel,
+        left + cellPadding,
+        y + cellPadding,
+        labelCellWidth,
+        rowLabelStyle,
       );
+      write(
+        text,
+        left + labelColumnWidth + cellPadding,
+        y + cellPadding,
+        valueCellWidth,
+        rowValueStyle,
+      );
+      y += drawnHeight;
       remaining = remaining.slice(end).trimStart();
       if (remaining) {
         nextPage();
-        y = write(label + ' (lanjutan)', left, y, width, labelStyle) + 4;
-        firstLineStyle = { indent: 0 };
+        rowLabel = label + ' (lanjutan)';
       }
     }
-    y += 7;
   };
 
   const metaWidth = 190;
@@ -209,16 +231,7 @@ export function renderLearningReport(
     ...small,
     align: 'right',
   });
-  const publication =
-    report.status === 'published'
-      ? 'Terbit lengkap'
-      : `Terbit sebagian (${report.published}/${report.required} tentor)`;
-  const publicationEnd = write(publication, metaX, periodEnd + 4, metaWidth, {
-    ...heading,
-    align: 'right',
-    size: 9,
-  });
-  y = Math.max(brandEnd, publicationEnd, top + logoWidth) + 12;
+  y = Math.max(brandEnd, periodEnd, top + logoWidth) + 12;
   rule(y, colors.accent, 1.4);
   y += 17;
 
@@ -235,93 +248,58 @@ export function renderLearningReport(
     compact(snapshot.groupName),
   );
 
-  const columns = [
-    'Sesi',
-    'Hadir',
-    'Izin',
-    'Sakit',
-    'Alpa',
-    'Belum diisi',
-    'Kehadiran',
-  ];
-  const cellWidth = width / columns.length;
-  const cellStyle = { align: 'center' } as const;
-  const tableTitle = 'Ringkasan Presensi';
-  const tableHeight = height(tableTitle, width, heading) + 6 + 58;
-  const table = (section: ReportPdfSection) => {
-    const counts = attendance(section.snapshot.sessions);
-    const rate =
-      counts.percentage === null
-        ? '-'
-        : numberFormat.format(counts.percentage) + '%';
-    const values = [
-      counts.sessions,
-      counts.present,
-      counts.excused,
-      counts.sick,
-      counts.absent,
-      counts.pending,
-    ]
-      .map((count) => numberFormat.format(count))
-      .concat(rate);
-    y = write(tableTitle, left, y, width, heading) + 6;
-    doc.rect(left, y, width, 22).fill(colors.header);
-    for (const [index, label] of columns.entries()) {
-      const x = left + cellWidth * index;
-      write(label, x, y + 5, cellWidth, { ...cellStyle, ...heading, size: 9 });
-      write(values[index], x, y + 28, cellWidth, { ...cellStyle, bold: true });
-    }
-    rule(y + 45);
-    y += 58;
-  };
-
+  const tutorHeadingStyle = { ...heading, size: 12 };
   for (const [index, section] of report.sections.entries()) {
-    const tutor = compact(section.snapshot.tutorName);
+    const tutor = compact(section.snapshot.tutorName) || '-';
+    const tutorHeading = `Laporan Tentor ${index + 1}: ${tutor}`;
     const subject = compact(section.snapshot.subject) || '-';
     activeTutor = '';
-    const sectionStart =
-      height(subject, width - valueIndent) +
-      height(tutor, width - valueIndent) +
-      height('Versi') +
-      32;
-    ensureSpace(sectionStart);
-    if (index > 0) {
-      rule(y);
-      y += 12;
-    }
-    activeTutor = tutor;
-    field('Mata Pelajaran', subject);
-    field('Tentor/Guru Les', tutor);
-    field('Versi Laporan', String(section.number));
+    const sectionGap = index === 0 ? 5 : 14;
+    ensureSpace(
+      sectionGap +
+        height(tutorHeading, width, tutorHeadingStyle) +
+        3 +
+        rowHeight('Mata Pelajaran', subject),
+    );
+    activeTutor = tutorHeading;
+    y = write(tutorHeading, left, y + sectionGap, width, tutorHeadingStyle) + 3;
 
-    for (const [label, value] of [
-      ['Materi Pembelajaran', section.content.material],
-      [
-        'Progres Belajar ' + (student ? 'Siswa' : 'Kelompok'),
-        section.content.progress,
-      ],
-      ['Saran/Masukan', section.content.followUp],
-      ['Catatan Orang Tua', section.content.parentNote],
-    ]) {
-      field(label, value, true);
-    }
     const students = new Map(
       section.snapshot.sessions
         .flatMap((session) => session.students)
         .map((entry) => [entry.id, entry]),
     );
-    for (const note of section.notes) {
-      const target = students.get(note.studentId);
-      if (target && note.note.trim()) {
-        const value = student
-          ? note.note
-          : compact(target.name) + ' - ' + note.note;
-        field('Catatan Khusus', value, true);
-      }
+    const notes = section.notes.flatMap(({ studentId, note }) => {
+      const target = students.get(studentId);
+      if (!target || !note.trim()) return [];
+      return [
+        student ? note.trim() : compact(target.name) + ' - ' + note.trim(),
+      ];
+    });
+
+    const counts = attendance(section.snapshot.sessions);
+    const presences: [string, number][] = [
+      ['Hadir', counts.present],
+      ['Izin', counts.excused],
+      ['Sakit', counts.sick],
+      ['Alpha', counts.absent],
+    ];
+    if (counts.pending > 0) presences.push(['Belum diisi', counts.pending]);
+    const attendanceSummary = presences
+      .map(([label, count]) => `${label}: ${numberFormat.format(count)}`)
+      .join(', ');
+
+    for (const [label, value] of [
+      ['Mata Pelajaran', subject],
+      ['Materi Pembelajaran', section.content.material],
+      ['Perkembangan & penguasaan konsep', section.content.progress],
+      ['Hal yang perlu ditingkatkan & tindak lanjut', section.content.followUp],
+      ['Catatan Orang Tua', section.content.parentNote],
+      ['Catatan Khusus', notes.join('\n')],
+      ['Presensi', attendanceSummary],
+    ]) {
+      row(label, value);
     }
-    y += 4;
-    ensureSpace(tableHeight);
-    table(section);
   }
 
   const pages = doc.bufferedPageRange();
