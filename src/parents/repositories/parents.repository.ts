@@ -87,7 +87,7 @@ export class ParentsRepository {
         parentId,
         studentId,
         accessStatus: EntityStatus.Active,
-        student: { status: EntityStatus.Active },
+        student: { tenantId, status: EntityStatus.Active },
       },
       relations: { student: true },
     });

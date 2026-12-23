@@ -269,6 +269,103 @@ describe('Parent portal (MySQL)', () => {
     };
   }
 
+  it('updates the signed-in parent contact profile and preserves the login email', async () => {
+    const f = await fixture();
+    const changes = {
+      name: 'Updated Parent',
+      phoneNumber: '081298765432',
+      contactEmail: 'new-contact@example.com',
+    };
+    const update = () =>
+      api().patch(base).auth(f.mother.token, { type: 'bearer' });
+
+    await update()
+      .send({ ...changes, status: EntityStatus.Inactive })
+      .expect(400);
+    await update()
+      .send(changes)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({ id: f.mother.profile.id, ...changes });
+      });
+    await api()
+      .get('/api/v1/auth/me')
+      .auth(f.mother.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({
+          profileName: changes.name,
+          email: f.mother.user.email,
+        });
+      });
+    await api()
+      .get(base)
+      .auth(f.father.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.contactEmail).toBe(f.father.user.email),
+      );
+  });
+
+  it('allows a parent to edit personal data only for an active linked child', async () => {
+    const f = await fixture();
+    const [child, otherLinkedChild, unlinkedChild] = f.children;
+    const changes = {
+      name: 'Updated Child',
+      gender: child.gender,
+      educationLevel: child.educationLevel,
+      school: 'Updated School',
+      phoneNumber: null,
+      address: child.address,
+    };
+    const path = (id: string) => `${base}/students/${id}`;
+    const update = (id: string) =>
+      api().patch(path(id)).auth(f.mother.token, { type: 'bearer' });
+
+    await api().patch(path(child.id)).send(changes).expect(401);
+    await api()
+      .patch(path(child.id))
+      .auth(f.operator, { type: 'bearer' })
+      .send(changes)
+      .expect(403);
+    await update(child.id)
+      .send({ ...changes, studentCode: 'NEW-CODE' })
+      .expect(400);
+    await update(child.id)
+      .send({ ...changes, name: ' ' })
+      .expect(400);
+    await update(unlinkedChild.id).send(changes).expect(404);
+    await update(child.id)
+      .send(changes)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.student).toMatchObject({
+          ...changes,
+          studentCode: child.studentCode,
+        });
+      });
+    await api()
+      .get(path(child.id))
+      .auth(f.father.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) => expect(body.student).toMatchObject(changes));
+
+    await db.manager.update(
+      StudentParentEntity,
+      {
+        tenantId: f.tenant.id,
+        studentId: child.id,
+        parentId: f.mother.profile.id,
+      },
+      { accessStatus: EntityStatus.Inactive },
+    );
+    await db.manager.update(StudentEntity, otherLinkedChild.id, {
+      status: EntityStatus.Inactive,
+    });
+    await update(child.id).send(changes).expect(404);
+    await update(otherLinkedChild.id).send(changes).expect(404);
+  });
+
   it('preserves the active-child API default and includes inactive linked children only when requested', async () => {
     const f = await fixture();
     await db.manager.update(

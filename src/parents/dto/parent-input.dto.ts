@@ -7,9 +7,10 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { EntityStatus } from '../../common/enums/entity-status.enum.js';
+import { CreateStudentDto } from '../../students/dto/student-input.dto.js';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -72,6 +73,21 @@ export class UpdateParentDto {
   @IsEnum(EntityStatus)
   status?: EntityStatus;
 }
+
+export class UpdateMyParentProfileDto extends PickType(CreateParentDto, [
+  'name',
+  'phoneNumber',
+  'contactEmail',
+]) {}
+
+export class UpdateMyChildDto extends PickType(CreateStudentDto, [
+  'name',
+  'gender',
+  'educationLevel',
+  'school',
+  'phoneNumber',
+  'address',
+]) {}
 
 export class ParentsQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ enum: EntityStatus })

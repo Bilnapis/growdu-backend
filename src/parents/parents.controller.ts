@@ -11,6 +11,7 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -30,6 +31,8 @@ import { ProfileAccountsService } from '../users/profile-accounts.service.js';
 import {
   CreateParentDto,
   ParentsQueryDto,
+  UpdateMyChildDto,
+  UpdateMyParentProfileDto,
   UpdateParentDto,
 } from './dto/parent-input.dto.js';
 import {
@@ -59,6 +62,17 @@ export class ParentsController {
     return this.parentsService.findMe(user.tenantId, user.id);
   }
 
+  @Patch('me')
+  @Roles(UserRole.Parent)
+  @ApiOkResponse({ type: ParentResponseDto })
+  @ApiNotFoundResponse({ description: 'Parent profile is unavailable.' })
+  updateMe(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateMyParentProfileDto,
+  ): Promise<ParentResponseDto> {
+    return this.parentsService.updateMe(user.tenantId, user.id, dto);
+  }
+
   @Get('me/students')
   @Roles(UserRole.Parent)
   @ApiOkResponse({ type: [ParentStudentResponseDto] })
@@ -81,6 +95,23 @@ export class ParentsController {
     @Param('studentId', ParseUUIDPipe) studentId: string,
   ): Promise<ParentStudentResponseDto> {
     return this.parentsService.findMyStudent(user.tenantId, user.id, studentId);
+  }
+
+  @Patch('me/students/:studentId')
+  @Roles(UserRole.Parent)
+  @ApiOkResponse({ type: ParentStudentResponseDto })
+  @ApiNotFoundResponse({ description: 'Linked active student is unavailable.' })
+  updateMyStudent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('studentId', ParseUUIDPipe) studentId: string,
+    @Body() dto: UpdateMyChildDto,
+  ): Promise<ParentStudentResponseDto> {
+    return this.parentsService.updateMyStudent(
+      user.tenantId,
+      user.id,
+      studentId,
+      dto,
+    );
   }
 
   @Get()
