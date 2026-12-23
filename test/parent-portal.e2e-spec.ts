@@ -1095,6 +1095,12 @@ describe('Parent portal (MySQL)', () => {
       .expect('Content-Type', /application\/pdf/);
     const textInPdf = pdfText(pdf.body as Buffer);
     expect(textInPdf).toContain('Own Alice');
+    expect(textInPdf).toMatch(
+      /Sekolah:.*Kelompok Belajar:MathPeriode:Januari 2020Laporan Tentor 1/,
+    );
+    expect(textInPdf.indexOf('Januari 2020')).toBe(
+      textInPdf.indexOf('Periode:Januari 2020') + 'Periode:'.length,
+    );
     expect(textInPdf).not.toContain('Other Child');
     expect(textInPdf).not.toContain('Own Ben');
     expect(textInPdf).not.toContain('SECRET DRAFT');
@@ -1118,5 +1124,40 @@ describe('Parent portal (MySQL)', () => {
       .auth(f.mother.token, { type: 'bearer' })
       .expect(200)
       .expect(({ body }) => expect(body.data).toHaveLength(1));
+  });
+
+  it('lists published reports across periods by default and supports a month filter', async () => {
+    const f = await fixture();
+    const reports = await createParentReportFixture(db, f);
+    await reports.publish(0);
+    await reports.publish(0, '2020-02');
+
+    const studentId = f.children[0].id;
+    const auth = { type: 'bearer' } as const;
+    const allPeriods = await api()
+      .get(`${base}/reports`)
+      .query({ studentId })
+      .auth(f.mother.token, auth)
+      .expect(200);
+    expect(allPeriods.body.meta.total).toBe(2);
+    expect(allPeriods.body.data).toMatchObject([
+      { studentId, period: '2020-02', status: 'published', required: 1 },
+      {
+        studentId,
+        period: '2020-01',
+        status: 'partially_published',
+        required: 2,
+      },
+    ]);
+
+    const filtered = await api()
+      .get(`${base}/reports`)
+      .query({ studentId, period: '2020-01' })
+      .auth(f.mother.token, auth)
+      .expect(200);
+    expect(filtered.body.meta.total).toBe(1);
+    expect(filtered.body.data).toMatchObject([
+      { studentId, period: '2020-01' },
+    ]);
   });
 });

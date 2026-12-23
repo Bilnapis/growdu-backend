@@ -79,11 +79,11 @@ export async function createParentReportFixture(
         note: 'PRIVATE SESSION NOTE',
       });
   }
-  async function publish(tutorIndex: number) {
+  async function publish(tutorIndex: number, period = '2020-01') {
     const report = await db.manager.save(LearningReportEntity, {
       tenantId: f.tenant.id,
       studyGroupId: groupId,
-      period: '2020-01',
+      period,
       tutorId: tutors[tutorIndex].id,
       draftRevisionId: null,
       publishedRevisionId: null,

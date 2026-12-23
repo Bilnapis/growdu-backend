@@ -45,6 +45,9 @@ export function renderLearningReport(
 ) {
   const colors = tenantPdfColors(report.primaryColor);
   const { snapshot, logo, studentId } = report;
+  const student = snapshot.sessions
+    .flatMap((session) => session.students)
+    .find((entry) => entry.id === studentId);
   const left = doc.page.margins.left;
   const top = doc.page.margins.top;
   const right = doc.page.width - doc.page.margins.right;
@@ -190,7 +193,9 @@ export function renderLearningReport(
 
   const metaWidth = 190;
   const brandWidth = width - metaWidth - 18;
-  let logoWidth = 0;
+  const logoSize = 44;
+  let logoInset = 0;
+  let logoBottom = top;
   if (logo) {
     try {
       const image = (
@@ -204,11 +209,12 @@ export function renderLearningReport(
         image.width * image.height <= maxTenantLogoPixels
       ) {
         doc.image(logo, left, top, {
-          fit: [44, 44],
+          fit: [logoSize, logoSize],
           align: 'center',
           valign: 'center',
         });
-        logoWidth = 55;
+        logoInset = logoSize + 11;
+        logoBottom = top + logoSize;
       }
     } catch {
       // Laporan tetap tersedia jika logo tidak dapat dirender.
@@ -216,9 +222,9 @@ export function renderLearningReport(
   }
   const brandEnd = write(
     compact(snapshot.tenantName),
-    left + logoWidth,
+    left + logoInset,
     top,
-    brandWidth - logoWidth,
+    brandWidth - logoInset,
     { ...heading, size: 19 },
   );
   const metaX = right - metaWidth;
@@ -227,17 +233,16 @@ export function renderLearningReport(
     size: 17,
     align: 'right',
   });
-  const periodEnd = write(period, metaX, titleEnd + 4, metaWidth, {
-    ...small,
-    align: 'right',
-  });
-  y = Math.max(brandEnd, periodEnd, top + logoWidth) + 12;
+  const headerEnd = student
+    ? titleEnd
+    : write(period, metaX, titleEnd + 4, metaWidth, {
+        ...small,
+        align: 'right',
+      });
+  y = Math.max(brandEnd, headerEnd, logoBottom) + 6;
   rule(y, colors.accent, 1.4);
   y += 17;
 
-  const student = snapshot.sessions
-    .flatMap((session) => session.students)
-    .find((entry) => entry.id === studentId);
   if (student) {
     field('Nama Siswa', compact(student.name));
     field('Kelas', compact(student.educationLevel) || '-');
@@ -247,6 +252,7 @@ export function renderLearningReport(
     student ? 'Kelompok Belajar' : 'Kelompok (Internal)',
     compact(snapshot.groupName),
   );
+  if (student) field('Periode', period);
 
   const tutorHeadingStyle = { ...heading, size: 12 };
   for (const [index, section] of report.sections.entries()) {

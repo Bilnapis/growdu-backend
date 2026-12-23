@@ -42,13 +42,11 @@ export class ParentReportsService {
         `child.tenant_id=r.tenant_id AND child.id IN (:...ids) AND ${containsChild}`,
         { ids: ids.length ? ids : [''] },
       )
-      .where('r.tenant_id=:tenant AND r.period=:period', {
-        tenant: user.tenantId,
-        period: q.period,
-      })
+      .where('r.tenant_id=:tenant', { tenant: user.tenantId })
       .select('child.id', 'studentId')
       .addSelect('child.name', 'studentName')
       .addSelect('r.study_group_id', 'groupId')
+      .addSelect('r.period', 'period')
       .addSelect(
         "MAX(JSON_UNQUOTE(JSON_EXTRACT(rev.snapshot,'$.groupName')))",
         'groupName',
@@ -58,21 +56,20 @@ export class ParentReportsService {
         `(SELECT COUNT(*) FROM tutors t WHERE t.tenant_id=r.tenant_id AND (
         EXISTS (SELECT 1 FROM class_sessions cs JOIN class_session_students roster ON roster.session_id=cs.id
           WHERE cs.tenant_id=r.tenant_id AND cs.study_group_id=r.study_group_id AND cs.tutor_id=t.id
-          AND cs.session_date>=:start AND cs.session_date<:end AND cs.status<>'cancelled' AND roster.student_id=child.id)
+          AND cs.session_date>=CONCAT(r.period, '-01')
+          AND cs.session_date<DATE_ADD(CONCAT(r.period, '-01'), INTERVAL 1 MONTH)
+          AND cs.status<>'cancelled' AND roster.student_id=child.id)
         OR EXISTS (SELECT 1 FROM learning_reports lr JOIN learning_report_revisions pr ON pr.id=lr.published_revision_id
           WHERE lr.tenant_id=r.tenant_id AND lr.study_group_id=r.study_group_id AND lr.period=r.period AND lr.tutor_id=t.id
           AND pr.published_at IS NOT NULL AND JSON_CONTAINS(JSON_EXTRACT(pr.snapshot,'$.sessions[*].students[*].id'),JSON_QUOTE(child.id)))))`,
         'required',
       )
-      .setParameters({
-        start: q.period + '-01',
-        end: shiftMonth(q.period, 1) + '-01',
-      })
       .groupBy('child.id')
       .addGroupBy('child.name')
       .addGroupBy('r.study_group_id')
       .addGroupBy('r.tenant_id')
       .addGroupBy('r.period');
+    if (q.period) qb.andWhere('r.period=:period', { period: q.period });
     const count = await this.db
       .createQueryBuilder()
       .select('COUNT(*)', 'total')
@@ -80,7 +77,8 @@ export class ParentReportsService {
       .setParameters(qb.getParameters())
       .getRawOne<{ total: string }>();
     const rows = await qb
-      .orderBy('child.name', 'ASC')
+      .orderBy('r.period', 'DESC')
+      .addOrderBy('child.name', 'ASC')
       .addOrderBy('r.study_group_id', 'ASC')
       .addOrderBy('child.id', 'ASC')
       .offset((q.page - 1) * q.limit)
@@ -90,12 +88,12 @@ export class ParentReportsService {
         studentName: string;
         groupId: string;
         groupName: string;
+        period: string;
         published: string;
         required: string;
       }>();
     const data: ParentReportListDto[] = rows.map((r) => ({
       ...r,
-      period: q.period,
       published: Number(r.published),
       required: Number(r.required),
       status:

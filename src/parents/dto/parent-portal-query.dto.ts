@@ -55,9 +55,13 @@ export class ParentReportPeriodDto {
 }
 
 export class ParentReportsQueryDto extends ParentCollectionQueryDto {
-  @ApiProperty({ example: '2026-12' })
+  @ApiPropertyOptional({
+    example: '2026-12',
+    description: 'Omit to list all periods',
+  })
+  @IsOptional()
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
-  period: string;
+  period?: string;
 }
 
 export class ParentInvoicesQueryDto extends ParentCollectionQueryDto {
