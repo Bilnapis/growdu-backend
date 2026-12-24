@@ -37,7 +37,7 @@ PDF memakai kertas A4 dengan logo lembaga dan warna tema bimbel yang sama dengan
 
 Swagger mendokumentasikan `/api/v1/payroll` untuk owner/operator dengan permission `payroll` dan `/api/v1/tutor/payroll` untuk akun tentor. Semua data dibatasi tenant. Endpoint mencakup daftar, summary, periode, pengaturan, pencarian tentor, generate, rincian, perhitungan ulang, pembayaran, pembatalan, bukti, PDF, dan export CSV sesuai filter.
 
-Summary `totalAmount` mengikuti bulan jatuh tempo dan filter daftar; `paidAmount` menghitung transaksi pembayaran aktif berdasarkan bulan pembayaran WIB. Dashboard memakai kedua pengertian tersebut secara terpisah.
+Pada summary, `totalAmount` dan `unpaidAmount` mengikuti bulan jatuh tempo serta filter periode, tentor, dan pencarian. `unpaidAmount` mencakup slip yang belum dibayar, termasuk yang terlambat. `paidAmount` menghitung transaksi pembayaran aktif berdasarkan bulan pembayaran WIB.
 
 Worker berjalan saat startup dan setiap menit. Setiap tick memproses maksimal 24 siklus tertinggal per bimbel aktif. Kegagalan dicoba kembali pada tick berikutnya; periksa event log `payroll_generation` dan `payroll_generation_failed`. Duplikasi antarkerja dicegah dengan lock tenant, unique constraint, serta penanda siklus terproses. Lampiran tidak boleh dihapus saat pembayaran dibatalkan.
 

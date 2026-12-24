@@ -29,6 +29,7 @@ import {
 import type {
   InvoiceMonthlySummaryResponseDto,
   InvoiceSummaryResponseDto,
+  InvoiceYearlyRevenueResponseDto,
 } from './dto/invoice-response.dto.js';
 import { InvoiceStore } from './invoice-store.service.js';
 import { invoiceTotal } from './invoice-rules.js';
@@ -177,6 +178,18 @@ export class InvoicesService {
     };
   }
 
+  private receivedPayments(tenantId: string, start: Date, end: Date) {
+    return this.store.db
+      .getRepository(InvoicePaymentEntity)
+      .createQueryBuilder('payment')
+      .where('payment.tenant_id = :tenantId', { tenantId })
+      .andWhere('payment.reversed_at IS NULL')
+      .andWhere('payment.paid_at >= :start AND payment.paid_at < :end', {
+        start,
+        end,
+      });
+  }
+
   async monthlySummary(
     tenantId: string,
     month: string,
@@ -186,21 +199,59 @@ export class InvoicesService {
     filters.period = month;
     const [summary, payments] = await Promise.all([
       this.summary(tenantId, filters),
-      this.store.db
-        .getRepository(InvoicePaymentEntity)
-        .createQueryBuilder('payment')
+      this.receivedPayments(tenantId, start, end)
         .select('COALESCE(SUM(payment.amount),0)', 'receivedAmount')
-        .where('payment.tenant_id = :tenantId', { tenantId })
-        .andWhere('payment.reversed_at IS NULL')
-        .andWhere('payment.paid_at >= :start AND payment.paid_at < :end', {
-          start,
-          end,
-        })
         .getRawOne<{ receivedAmount: string }>(),
     ]);
     return {
       ...summary,
       receivedAmount: Number(payments?.receivedAmount ?? 0),
+    };
+  }
+
+  async yearlyRevenue(
+    tenantId: string,
+    year: string,
+  ): Promise<InvoiceYearlyRevenueResponseDto> {
+    const now = new Date();
+    const [currentYear, currentMonth] = jakartaDate(now).split('-');
+    if (year > currentYear)
+      throw new BadRequestException('Year must be the current or a past year');
+
+    const lastMonth = year === currentYear ? currentMonth : '12';
+    const { start } = monthRange(`${year}-01`, now);
+    const { end } = monthRange(`${year}-${lastMonth}`, now);
+    const payments = this.receivedPayments(tenantId, start, end).select([]);
+    const availableMonths = Number(lastMonth);
+
+    // Bind the same WIB boundaries as the monthly summary, independent of the SQL session timezone.
+    for (let month = 1; month <= availableMonths; month++) {
+      const period = `${year}-${String(month).padStart(2, '0')}`;
+      const range = monthRange(period, now);
+      payments
+        .addSelect(
+          `SUM(CASE WHEN payment.paid_at >= :start${month} AND payment.paid_at < :end${month} THEN payment.amount ELSE 0 END)`,
+          `month${month}`,
+        )
+        .setParameters({
+          [`start${month}`]: range.start,
+          [`end${month}`]: range.end,
+        });
+    }
+
+    const totals = await payments.getRawOne<Record<string, string | null>>();
+    return {
+      year: Number(year),
+      months: Array.from({ length: 12 }, (_, index) => {
+        const month = index + 1;
+        return {
+          month,
+          receivedAmount:
+            month <= availableMonths
+              ? Number(totals?.[`month${month}`] ?? 0)
+              : null,
+        };
+      }),
     };
   }
 

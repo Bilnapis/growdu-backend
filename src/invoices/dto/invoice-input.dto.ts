@@ -55,6 +55,16 @@ export class InvoiceQueryDto extends PaginationQueryDto {
   groupId?: string;
 }
 
+export class InvoiceYearlyRevenueQueryDto {
+  @ApiProperty({
+    example: '2025',
+    pattern: '^[1-9]\\d{3}$',
+    description: 'Current or past calendar year in Asia/Jakarta.',
+  })
+  @Matches(/^[1-9]\d{3}$/)
+  year: string;
+}
+
 export class UpdateInvoiceSettingsDto {
   @ApiProperty({ minimum: 1, maximum: 31, default: 1 })
   @Type(() => Number)

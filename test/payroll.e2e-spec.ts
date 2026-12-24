@@ -403,6 +403,13 @@ describe('Payroll API (MySQL)', () => {
     ).body;
     expect(p.total).toBe('425000.75');
     expect(p.defaultRate).toBe('50000.25');
+    const periodSummary = () =>
+      api()
+        .get('/api/v1/payroll/summary')
+        .query({ month: s.period.payDate.slice(0, 7) })
+        .set(s.headers)
+        .expect(200);
+    expect((await periodSummary()).body.unpaidAmount).toBe('425000.75');
     expect(p.items.find((i) => i.description === 'Alpha')).toMatchObject({
       sourceCount: 3,
       sessionAdjustment: 2,
@@ -425,6 +432,7 @@ describe('Payroll API (MySQL)', () => {
     const paid = await Promise.all([pay().expect(201), pay().expect(201)]);
     p = paid[0].body;
     expect(p.status).toBe('paid');
+    expect((await periodSummary()).body.unpaidAmount).toBe('0.00');
     expect(p.payments).toHaveLength(1);
     const payment = p.payments[0];
     await api()
@@ -514,6 +522,7 @@ describe('Payroll API (MySQL)', () => {
     ).body;
     expect(p.status).not.toBe('paid');
     expect(p.payments[0].reversalReason).toBe('Koreksi pembayaran');
+    expect((await periodSummary()).body.unpaidAmount).toBe('425000.75');
     await api()
       .get(`/api/v1/tutor/payroll/${p.id}/pdf`)
       .set(auth(tutorToken, s.tenant.id))

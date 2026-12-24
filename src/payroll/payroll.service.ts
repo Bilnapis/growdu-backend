@@ -19,6 +19,7 @@ import {
   PayrollQueryDto,
   UpdatePayrollItemsDto,
 } from './dto/payroll-input.dto.js';
+import type { PayrollSummaryResponseDto } from './dto/payroll-response.dto.js';
 import { moneyMinor, moneyString, payrollTotal } from './payroll-rules.js';
 import { PayrollStore } from './payroll-store.service.js';
 
@@ -74,10 +75,17 @@ export class PayrollService {
       meta: createPaginationMeta(q.page, q.limit, total),
     };
   }
-  async summary(tenantId: string, q: PayrollQueryDto) {
+  async summary(
+    tenantId: string,
+    q: PayrollQueryDto,
+  ): Promise<PayrollSummaryResponseDto> {
     const result = await this.query(tenantId, q, false)
       .select('COUNT(*)', 'total')
       .addSelect('COALESCE(SUM(p.total),0)', 'totalAmount')
+      .addSelect(
+        'COALESCE(SUM(CASE WHEN p.paid_at IS NULL THEN p.total ELSE 0 END),0)',
+        'unpaidAmount',
+      )
       .addSelect('COALESCE(SUM(p.paid_at IS NOT NULL),0)', 'paid')
       .addSelect(
         'COALESCE(SUM(p.paid_at IS NULL AND p.pay_date>=:today),0)',
@@ -91,6 +99,7 @@ export class PayrollService {
       .getRawOne<{
         total: string;
         totalAmount: string;
+        unpaidAmount: string;
         paid: string;
         unpaid: string;
         overdue: string;
@@ -108,6 +117,7 @@ export class PayrollService {
     return {
       total: Number(result?.total ?? 0),
       totalAmount: moneyString(moneyMinor(result?.totalAmount ?? '0')),
+      unpaidAmount: moneyString(moneyMinor(result?.unpaidAmount ?? '0')),
       paid: Number(result?.paid ?? 0),
       unpaid: Number(result?.unpaid ?? 0),
       overdue: Number(result?.overdue ?? 0),

@@ -149,6 +149,25 @@ export class InvoiceMonthlySummaryResponseDto extends InvoiceSummaryResponseDto 
   })
   receivedAmount: number;
 }
+export class InvoiceRevenueMonthDto {
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 12 })
+  month: number;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Total non-reversed payments received in IDR during this WIB month, or null for a future month.',
+  })
+  receivedAmount: number | null;
+}
+export class InvoiceYearlyRevenueResponseDto {
+  @ApiProperty({ type: 'integer', example: 2025 })
+  year: number;
+
+  @ApiProperty({ type: [InvoiceRevenueMonthDto], minItems: 12, maxItems: 12 })
+  months: InvoiceRevenueMonthDto[];
+}
 export class InvoiceGenerationResponseDto {
   @ApiProperty() created: number;
   @ApiProperty() skippedExisting: number;

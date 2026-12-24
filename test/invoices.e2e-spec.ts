@@ -219,6 +219,9 @@ describe('Invoices API (e2e)', () => {
   it('requires auth, tenant selection, correct roles and invoice permission', async () => {
     await request(app.getHttpServer()).get(base).expect(401);
     await request(app.getHttpServer())
+      .get(`${base}/yearly-revenue?year=2020`)
+      .expect(401);
+    await request(app.getHttpServer())
       .get(base)
       .auth(ownerToken, { type: 'bearer' })
       .expect(403);
@@ -226,6 +229,7 @@ describe('Invoices API (e2e)', () => {
       base,
       `${base}/summary`,
       `${base}/monthly-summary?month=2020-01`,
+      `${base}/yearly-revenue?year=2020`,
       `${base}/settings`,
       `${base}/options`,
       `${base}/student-options`,
@@ -837,14 +841,14 @@ describe('Invoices API (e2e)', () => {
       })
       .expect(409);
   });
-  it('separates billing periods from WIB payment months and excludes reversals and other tenants', async () => {
+  it('summarizes monthly and yearly WIB receipts, excluding reversals and other tenants', async () => {
     const december = await issue(new Date('2019-12-01T01:00:00+07:00'));
     const source = await db.manager.findOneByOrFail(InvoiceEntity, {
       id: december.id,
     });
     const periods = await db.manager.save(
       InvoiceEntity,
-      ['2020-01', '2020-02'].map((period) => ({
+      ['2020-01', '2020-02', '2020-11', '2020-12'].map((period) => ({
         ...source,
         id: randomUUID(),
         period,
@@ -856,10 +860,14 @@ describe('Invoices API (e2e)', () => {
     );
     const january = await detail(periods[0].id);
     const february = await detail(periods[1].id);
+    const november = await detail(periods[2].id);
+    const laterDecember = await detail(periods[3].id);
     for (const [invoice, paidAt] of [
       [december, '2020-02-29T23:59:59+07:00'],
       [january, '2020-02-01T00:00:00+07:00'],
       [february, '2020-03-01T00:00:00+07:00'],
+      [november, '2020-12-31T23:59:59+07:00'],
+      [laterDecember, '2021-01-01T00:00:00+07:00'],
     ] as const) {
       await request(app.getHttpServer())
         .post(`${base}/${invoice.id}/payments`)
@@ -932,6 +940,30 @@ describe('Invoices API (e2e)', () => {
       receivedAmount: 450_000,
     });
 
+    const yearly = async (year: string) =>
+      (
+        await request(app.getHttpServer())
+          .get(`${base}/yearly-revenue`)
+          .query({ year })
+          .set(auth())
+          .expect(200)
+      ).body as {
+        year: number;
+        months: { month: number; receivedAmount: number | null }[];
+      };
+    const annual = await yearly('2020');
+    expect(annual.year).toBe(2020);
+    expect(annual.months.map(({ month }) => month)).toEqual(
+      Array.from({ length: 12 }, (_, index) => index + 1),
+    );
+    expect(annual.months.map(({ receivedAmount }) => receivedAmount)).toEqual([
+      0, 900_000, 450_000, 0, 0, 0, 0, 0, 0, 0, 0, 450_000,
+    ]);
+    expect((await yearly('2021')).months[0]).toEqual({
+      month: 1,
+      receivedAmount: 450_000,
+    });
+
     const paidDecember = await detail(december.id);
     await request(app.getHttpServer())
       .post(
@@ -944,6 +976,10 @@ describe('Invoices API (e2e)', () => {
       })
       .expect(201);
     expect(await summary('2020-02')).toMatchObject({ receivedAmount: 450_000 });
+    expect((await yearly('2020')).months[1]).toEqual({
+      month: 2,
+      receivedAmount: 450_000,
+    });
     for (const month of ['2020-13', '9999-12']) {
       await request(app.getHttpServer())
         .get(`${base}/monthly-summary`)
@@ -951,6 +987,32 @@ describe('Invoices API (e2e)', () => {
         .set(auth())
         .expect(400);
     }
+  });
+
+  it('validates the revenue year and distinguishes empty from future months', async () => {
+    const [year, month] = jakartaDate().split('-');
+    const path = `${base}/yearly-revenue`;
+    for (const invalidYear of ['', '0999', '2020-01', '2e3', '9999']) {
+      await request(app.getHttpServer())
+        .get(path)
+        .query({ year: invalidYear })
+        .set(auth())
+        .expect(400);
+    }
+    await request(app.getHttpServer()).get(path).set(auth()).expect(400);
+
+    const response = await request(app.getHttpServer())
+      .get(path)
+      .query({ year })
+      .set(ownerAuth())
+      .expect(200);
+    expect(response.body).toEqual({
+      year: Number(year),
+      months: Array.from({ length: 12 }, (_, index) => ({
+        month: index + 1,
+        receivedAmount: index < Number(month) ? 0 : null,
+      })),
+    });
   });
 
   it('keeps the student blocked when another overdue invoice is still unpaid', async () => {

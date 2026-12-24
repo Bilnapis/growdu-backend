@@ -109,6 +109,11 @@ export class PayrollDetailResponseDto extends PayrollListResponseDto {
 export class PayrollSummaryResponseDto {
   @ApiProperty() total: number;
   @ApiProperty() totalAmount: string;
+  @ApiProperty({
+    description:
+      'Total outstanding pay for matching slips, including overdue slips.',
+  })
+  unpaidAmount: string;
   @ApiProperty() paid: number;
   @ApiProperty() unpaid: number;
   @ApiProperty() overdue: number;

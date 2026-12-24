@@ -14,6 +14,7 @@ import { Query } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
   ApiBody,
   ApiConsumes,
   ApiCreatedResponse,
@@ -40,6 +41,7 @@ import { MonthlySummaryQueryDto } from '../common/dto/monthly-summary.dto.js';
 import {
   GenerateInvoicesDto,
   InvoiceQueryDto,
+  InvoiceYearlyRevenueQueryDto,
   RecordInvoicePaymentDto,
   ReverseInvoicePaymentDto,
   UpdateBillingProfileDto,
@@ -57,6 +59,7 @@ import {
   InvoiceSummaryResponseDto,
   InvoiceMonthlySummaryResponseDto,
   InvoiceStudentOptionResponseDto,
+  InvoiceYearlyRevenueResponseDto,
 } from './dto/invoice-response.dto.js';
 import { InvoicesService } from './invoices.service.js';
 import { InvoiceGenerationService } from './invoice-generation.service.js';
@@ -93,6 +96,15 @@ export class InvoicesController {
     @Query() q: MonthlySummaryQueryDto,
   ) {
     return this.invoices.monthlySummary(u.tenantId, q.month);
+  }
+  @Get('yearly-revenue')
+  @ApiOkResponse({ type: InvoiceYearlyRevenueResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid or future calendar year.' })
+  yearlyRevenue(
+    @CurrentUser() u: AuthenticatedUser,
+    @Query() q: InvoiceYearlyRevenueQueryDto,
+  ) {
+    return this.invoices.yearlyRevenue(u.tenantId, q.year);
   }
   @Get('summary')
   @ApiOkResponse({ type: InvoiceSummaryResponseDto })
