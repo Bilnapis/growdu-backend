@@ -61,6 +61,7 @@ export class InvoiceSettingsEntity {
 @Index('UQ_invoices_tenant_id', ['tenantId', 'id'], { unique: true })
 @Index('IDX_invoices_period', ['tenantId', 'period'])
 @Index('IDX_invoices_due', ['tenantId', 'paidAt', 'suspensionDate'])
+@Index('IDX_invoice_notification_due', ['dueDate', 'paidAt', 'id'])
 export class InvoiceEntity {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column({ name: 'tenant_id', type: 'char', length: 36 }) tenantId: string;

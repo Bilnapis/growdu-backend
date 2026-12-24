@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { createHash, ECDH } from 'node:crypto';
-import { DataSource, IsNull } from 'typeorm';
+import { DataSource, IsNull, Not } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { ClassSessionEntity } from '../class-sessions/entities/class-session.entity.js';
 import { TutorEntity } from '../tutors/entities/tutor.entity.js';
@@ -22,6 +22,8 @@ import type { NotificationResponseDto } from './dto/notification-response.dto.js
 import { NotificationEntity } from './entities/notification.entity.js';
 import { PushSubscriptionEntity } from './entities/push-subscription.entity.js';
 import { PushSender } from './push-sender.service.js';
+import { UserRole } from '../users/entities/user.entity.js';
+import { ParentNotificationsService } from './parent-notifications.service.js';
 
 @Injectable()
 export class NotificationsService {
@@ -30,13 +32,19 @@ export class NotificationsService {
     @Inject(notificationsConfig.KEY)
     private readonly config: ConfigType<typeof notificationsConfig>,
     private readonly sender: PushSender,
+    private readonly parents: ParentNotificationsService,
   ) {}
 
-  configuration() {
+  configuration(user: AuthenticatedUser) {
+    const parent = user.role === UserRole.Parent;
+    const enabled = parent ? this.config.parentEnabled : this.config.enabled;
+    const pushEnabled =
+      enabled &&
+      (parent ? this.config.parentPushEnabled : this.config.pushEnabled);
     return {
-      enabled: this.config.enabled,
-      pushEnabled: this.config.enabled && this.config.pushEnabled,
-      publicKey: this.config.pushEnabled ? this.config.publicKey : null,
+      enabled,
+      pushEnabled,
+      publicKey: pushEnabled ? this.config.publicKey : null,
     };
   }
 
@@ -47,7 +55,10 @@ export class NotificationsService {
       .where('n.tenant_id=:tenantId AND n.user_id=:userId', {
         tenantId: user.tenantId,
         userId: user.id,
-      });
+      })
+      .andWhere(
+        `n.parent_target IS ${user.role === UserRole.Parent ? 'NOT ' : ''}NULL`,
+      );
     if (query.unreadOnly === 'true') qb.andWhere('n.read_at IS NULL');
     const [rows, total] = await qb
       .orderBy('n.created_at', 'DESC')
@@ -66,6 +77,7 @@ export class NotificationsService {
       count: await this.db.manager.countBy(NotificationEntity, {
         tenantId: user.tenantId,
         userId: user.id,
+        parentTarget: this.targetScope(user),
         readAt: IsNull(),
       }),
     };
@@ -73,6 +85,13 @@ export class NotificationsService {
 
   async detail(user: AuthenticatedUser, id: string) {
     const n = await this.requireNotification(user, id);
+    if (n.parentTarget)
+      return {
+        ...notificationResponse(n),
+        targetUrl: await this.parents.targetUrl(n),
+      };
+    if (!n.tutorId || !n.seriesId || !n.occurrenceDate)
+      return { ...notificationResponse(n), targetUrl: null };
     const tutor = await this.db.manager.findOneBy(TutorEntity, {
       id: n.tutorId,
       tenantId: user.tenantId,
@@ -111,11 +130,14 @@ export class NotificationsService {
         'tenant_id=:tenantId AND user_id=:userId AND read_at IS NULL AND created_at<=:now',
         { tenantId: user.tenantId, userId: user.id, now: new Date() },
       )
+      .andWhere(
+        `parent_target IS ${user.role === UserRole.Parent ? 'NOT ' : ''}NULL`,
+      )
       .execute();
   }
 
   async subscribe(user: AuthenticatedUser, dto: PushSubscriptionDto) {
-    this.requirePush();
+    this.requirePush(user);
     this.sender.validateEndpoint(dto.endpoint);
     try {
       const key = ECDH.convertKey(
@@ -184,7 +206,7 @@ export class NotificationsService {
   }
 
   async testPush(user: AuthenticatedUser, id: string) {
-    this.requirePush();
+    this.requirePush(user);
     const sub = await this.requireSubscription(user, id);
     if (
       !sub.active ||
@@ -212,8 +234,11 @@ export class NotificationsService {
       sub,
       {
         title: 'Notifikasi GrowDu aktif',
-        body: 'Pengingat jadwal mengajar akan muncul di perangkat ini.',
-        url: '/tutor/notifications',
+        body:
+          user.role === UserRole.Parent
+            ? 'Notifikasi orang tua akan muncul di perangkat ini.'
+            : 'Pengingat jadwal mengajar akan muncul di perangkat ini.',
+        url: `/${user.role}/notifications`,
         tag: 'growdu-test',
       },
       60,
@@ -230,8 +255,8 @@ export class NotificationsService {
       );
   }
 
-  private requirePush() {
-    if (!this.config.enabled || !this.config.pushEnabled)
+  private requirePush(user: AuthenticatedUser) {
+    if (!this.configuration(user).pushEnabled)
       throw new ServiceUnavailableException(
         'Push notification belum diaktifkan.',
       );
@@ -241,9 +266,14 @@ export class NotificationsService {
       id,
       tenantId: user.tenantId,
       userId: user.id,
+      parentTarget: this.targetScope(user),
     });
     if (!row) throw new NotFoundException('Notifikasi tidak ditemukan.');
     return row;
+  }
+
+  private targetScope(user: AuthenticatedUser) {
+    return user.role === UserRole.Parent ? Not(IsNull()) : IsNull();
   }
   private async requireSubscription(user: AuthenticatedUser, id: string) {
     const row = await this.db
@@ -256,7 +286,8 @@ export class NotificationsService {
         userId: user.id,
       })
       .getOne();
-    if (!row) throw new NotFoundException('Pengaturan notifikasi tidak ditemukan.');
+    if (!row)
+      throw new NotFoundException('Pengaturan notifikasi tidak ditemukan.');
     return row;
   }
 }

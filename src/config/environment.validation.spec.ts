@@ -1,4 +1,6 @@
+import { generateVAPIDKeys } from 'web-push';
 import { environmentValidationSchema } from './environment.validation.js';
+import { parentPushEnabled } from './notifications.config.js';
 
 const requiredEnvironment = {
   DB_HOST: 'mysql',
@@ -73,5 +75,43 @@ describe('production environment validation', () => {
     });
     expect(result.error).toBeUndefined();
     expect(result.value.TRUST_PROXY_HOPS).toBe(1);
+  });
+
+  it('defaults to a parent inbox and enables parent push with valid VAPID without enabling tutor push', () => {
+    const env = { ...requiredEnvironment, ADMIN_ENABLED: false };
+    const base = environmentValidationSchema.validate(env);
+    expect(base.error).toBeUndefined();
+    expect(base.value.PARENT_NOTIFICATIONS_ENABLED).toBe(true);
+    expect(parentPushEnabled(base.value)).toBe(false);
+
+    const pair = generateVAPIDKeys();
+    const withVapid = {
+      ...env,
+      PUSH_VAPID_PUBLIC_KEY: pair.publicKey,
+      PUSH_VAPID_PRIVATE_KEY: pair.privateKey,
+      PUSH_VAPID_SUBJECT: 'mailto:admin@example.test',
+    };
+    const configured = environmentValidationSchema.validate(withVapid);
+    expect(configured.error).toBeUndefined();
+    expect(parentPushEnabled(configured.value)).toBe(true);
+    expect(configured.value.PUSH_NOTIFICATIONS_ENABLED).toBe(false);
+
+    for (const flag of [
+      'PARENT_NOTIFICATIONS_ENABLED',
+      'PARENT_PUSH_NOTIFICATIONS_ENABLED',
+    ]) {
+      const disabled = environmentValidationSchema.validate({
+        ...withVapid,
+        [flag]: false,
+      });
+      expect(disabled.error).toBeUndefined();
+      expect(parentPushEnabled(disabled.value)).toBe(false);
+    }
+    expect(
+      environmentValidationSchema.validate({
+        ...withVapid,
+        PUSH_VAPID_PRIVATE_KEY: undefined,
+      }).error,
+    ).toBeDefined();
   });
 });

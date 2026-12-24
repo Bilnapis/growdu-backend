@@ -1,5 +1,6 @@
 import Joi from 'joi';
 import { createECDH } from 'node:crypto';
+import { parentPushEnabled } from './notifications.config.js';
 
 const adminCredentialPresence = {
   is: true,
@@ -21,6 +22,8 @@ export const environmentValidationSchema = Joi.object({
     .falsy('false')
     .default(false)
     .when('NOTIFICATIONS_ENABLED', { is: false, then: Joi.valid(false) }),
+  PARENT_NOTIFICATIONS_ENABLED: Joi.boolean().default(true),
+  PARENT_PUSH_NOTIFICATIONS_ENABLED: Joi.boolean(),
   PUSH_VAPID_PUBLIC_KEY: Joi.string()
     .pattern(/^[A-Za-z0-9_-]{87}=?$/)
     .when('PUSH_NOTIFICATIONS_ENABLED', {
@@ -118,11 +121,13 @@ export const environmentValidationSchema = Joi.object({
     .default(false),
   FRONTEND_ORIGINS: Joi.string().trim().default('http://localhost:5174'),
 }).custom((value: Record<string, unknown>, helpers) => {
-  if (!value.PUSH_NOTIFICATIONS_ENABLED) return value;
+  if (!value.PUSH_NOTIFICATIONS_ENABLED && !parentPushEnabled(value))
+    return value;
   try {
     if (
       typeof value.PUSH_VAPID_PRIVATE_KEY !== 'string' ||
-      typeof value.PUSH_VAPID_PUBLIC_KEY !== 'string'
+      typeof value.PUSH_VAPID_PUBLIC_KEY !== 'string' ||
+      !value.PUSH_VAPID_SUBJECT
     )
       return helpers.error('any.invalid');
     const pair = createECDH('prime256v1');

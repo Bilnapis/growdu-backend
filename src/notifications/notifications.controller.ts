@@ -44,7 +44,7 @@ import { NotificationsService } from './notifications.service.js';
 @ApiBearerAuth()
 @ApiProtectedEndpointErrors()
 @ApiTooManyRequestsResponse()
-@Roles(UserRole.Tutor)
+@Roles(UserRole.Tutor, UserRole.Parent)
 @Controller('notifications')
 export class NotificationsController {
   constructor(private readonly service: NotificationsService) {}
@@ -66,8 +66,8 @@ export class NotificationsController {
   }
   @Get('push/config')
   @ApiOkResponse({ type: PushConfigDto })
-  configuration() {
-    return this.service.configuration();
+  configuration(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.configuration(user);
   }
   @Put('push/subscriptions')
   @ApiServiceUnavailableResponse({

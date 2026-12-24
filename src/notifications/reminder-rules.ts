@@ -13,6 +13,23 @@ export function reminderDue(start: number, now: number): boolean {
   return now < start && start <= now + 60 * 60_000;
 }
 
+export function sessionWindow(now: number) {
+  const local = (value: number) =>
+    new Date(value + 7 * 3_600_000).toISOString();
+  const from = local(now);
+  const to = local(now + 3_600_000);
+  return {
+    fromDate: from.slice(0, 10),
+    toDate: to.slice(0, 10),
+    fromTime: from.slice(11, 19),
+    toTime: to.slice(11, 19),
+  };
+}
+
+export function notificationEventKey(parts: (string | number)[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
 export function reminderKey(
   session: Pick<
     ClassSessionEntity,
@@ -25,19 +42,15 @@ export function reminderKey(
   >,
   userId: string,
 ): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        session.tenantId,
-        'session_reminder',
-        session.seriesId,
-        session.occurrenceDate,
-        session.tutorId,
-        userId,
-        sessionStart(session),
-      ]),
-    )
-    .digest('hex');
+  return notificationEventKey([
+    session.tenantId,
+    'session_reminder',
+    session.seriesId,
+    session.occurrenceDate,
+    session.tutorId,
+    userId,
+    sessionStart(session),
+  ]);
 }
 
 export function retryAt(

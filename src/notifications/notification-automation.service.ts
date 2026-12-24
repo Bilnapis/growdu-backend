@@ -12,6 +12,7 @@ import type { NotificationDeliveryEntity } from './entities/notification-deliver
 import { PushSender } from './push-sender.service.js';
 import { ReminderStore } from './reminder-store.service.js';
 import { retryAt } from './reminder-rules.js';
+import { ParentNotificationsService } from './parent-notifications.service.js';
 
 @Injectable()
 export class NotificationAutomationService
@@ -27,9 +28,14 @@ export class NotificationAutomationService
     @Inject(appConfig.KEY) private readonly app: ConfigType<typeof appConfig>,
     private readonly store: ReminderStore,
     private readonly sender: PushSender,
+    private readonly parents: ParentNotificationsService,
   ) {}
   onApplicationBootstrap() {
-    if (!this.config.enabled || this.app.nodeEnv === 'test') return;
+    if (
+      this.app.nodeEnv === 'test' ||
+      (!this.config.enabled && !this.config.parentEnabled)
+    )
+      return;
     void this.run();
     this.timer = setInterval(() => void this.run(), 60_000);
     this.timer.unref();
@@ -41,7 +47,8 @@ export class NotificationAutomationService
   }
   run(now = Date.now()): Promise<void> {
     if (this.running) return this.running;
-    if (!this.config.enabled || this.stopping) return Promise.resolve();
+    if (this.stopping || (!this.config.enabled && !this.config.parentEnabled))
+      return Promise.resolve();
     this.running = this.execute(now)
       .catch(() =>
         this.logger.error(
@@ -54,11 +61,29 @@ export class NotificationAutomationService
     return this.running;
   }
   private async execute(now: number) {
-    await this.store.generate(now, this.config.pushEnabled);
-    if (this.config.pushEnabled) {
+    const jobs = [];
+    if (this.config.enabled)
+      jobs.push(this.store.generate(now, this.config.pushEnabled));
+    if (this.config.parentEnabled)
+      jobs.push(
+        this.parents.generateClasses(now),
+        this.parents.generateInvoices(now),
+      );
+    const generated = await Promise.allSettled(jobs);
+    if (generated.some((result) => result.status === 'rejected'))
+      this.logger.error(
+        JSON.stringify({ event: 'notification_generation_failed' }),
+      );
+    const tutorPush = this.config.enabled && this.config.pushEnabled;
+    const parentPush =
+      this.config.parentEnabled && this.config.parentPushEnabled;
+    if (tutorPush || parentPush) {
       // Bound each tick, checking the real clock again before each network request.
       for (let batch = 0; batch < 20 && !this.stopping; batch++) {
-        const rows = await this.store.claim(Date.now());
+        const rows = await this.store.claim(
+          Date.now(),
+          tutorPush && parentPush ? undefined : parentPush,
+        );
         if (!rows.length) break;
         const results = await Promise.allSettled(
           rows.map((row) => this.deliver(row)),
@@ -78,18 +103,27 @@ export class NotificationAutomationService
       return;
     }
     const { notification: n, subscription } = context;
+    const parent = Boolean(n.parentTarget);
+    const enabled = parent
+      ? this.config.parentEnabled && this.config.parentPushEnabled
+      : this.config.enabled && this.config.pushEnabled;
+    const expiresAt = n.pushExpiresAt ?? n.scheduledStart;
+    if (!enabled || expiresAt === null || expiresAt <= Date.now()) {
+      await this.store.finish(delivery, 'skipped');
+      return;
+    }
     const code = await this.sender.send(
       subscription,
       {
         title: n.title,
         body: n.body,
         notificationId: n.id,
-        url: `/tutor/notifications?open=${n.id}`,
+        url: `/${parent ? 'parent' : 'tutor'}/notifications?open=${n.id}`,
         tag: `growdu-${n.id}`,
       },
-      (n.scheduledStart - Date.now()) / 1000,
+      (expiresAt - Date.now()) / 1000,
     );
-    const next = retryAt(delivery.attempts, Date.now(), n.scheduledStart, code);
+    const next = retryAt(delivery.attempts, Date.now(), expiresAt, code);
     await this.store.finish(
       delivery,
       code >= 200 && code < 300 ? 'sent' : next ? 'pending' : 'failed',
@@ -100,6 +134,7 @@ export class NotificationAutomationService
       JSON.stringify({
         event: 'notification_delivery',
         notificationId: n.id,
+        type: n.type,
         deliveryId: delivery.id,
         attempt: delivery.attempts,
         statusCode: code,

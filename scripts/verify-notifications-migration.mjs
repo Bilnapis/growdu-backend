@@ -22,7 +22,7 @@ try {
   ({ default: source } = await import('../src/database/data-source.ts'));
   await source.initialize();
   const migrations = await source.runMigrations();
-  assert.equal(migrations.at(-1)?.name, 'CreateNotifications20261205000000');
+  assert.equal(migrations.at(-1)?.name, 'AddParentNotifications20261223000000');
   for (const table of [
     'notifications',
     'push_subscriptions',
@@ -37,21 +37,42 @@ try {
     ).length,
     4,
   );
-  assert.equal(await source.showMigrations(), false);
-  await source.undoLastMigration();
-  for (const table of [
-    'notifications',
-    'push_subscriptions',
-    'notification_deliveries',
-  ])
-    assert.equal((await source.query('SHOW TABLES LIKE ?', [table])).length, 0);
   assert.equal(
-    (await source.query('SHOW TABLES LIKE ?', ['class_sessions'])).length,
+    (await source.query("SHOW COLUMNS FROM notifications LIKE 'parent_target'"))
+      .length,
     1,
   );
+  assert.equal(
+    (
+      await source.query(
+        "SHOW INDEX FROM invoices WHERE Key_name='IDX_invoice_notification_due'",
+      )
+    ).length,
+    3,
+  );
+  assert.equal(await source.showMigrations(), false);
+  await source.undoLastMigration();
+  assert.equal(
+    (await source.query("SHOW COLUMNS FROM notifications LIKE 'parent_target'"))
+      .length,
+    0,
+  );
+  assert.equal(
+    (await source.query("SHOW TABLES LIKE 'notification_deliveries'")).length,
+    1,
+  );
+  assert.equal(
+    (
+      await source.query(
+        "SHOW INDEX FROM invoices WHERE Key_name='IDX_invoice_notification_due'",
+      )
+    ).length,
+    0,
+  );
   assert.equal((await source.runMigrations()).length, 1);
+  assert.equal(await source.showMigrations(), false);
   console.log(
-    'Notifications migration up -> down -> up and reminder index verified in an isolated database.',
+    'Parent notification migration up -> down -> up verified in an isolated database.',
   );
 } finally {
   if (source?.isInitialized) await source.destroy();

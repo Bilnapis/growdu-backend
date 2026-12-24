@@ -1,4 +1,36 @@
-# Pengingat dan notifikasi tentor
+# Notifikasi GrowDu
+
+## Portal orang tua
+
+Kotak masuk aktif secara default. Jika konfigurasi VAPID tersedia, push juga
+tersedia secara default. Dari beranda, pilih **Izinkan notifikasi** untuk
+mendaftarkan perangkat. Pilihan untuk mematikan push di Profil disimpan per akun
+dan perangkat. Logout mencabut pengiriman untuk sesi tersebut. Kotak masuk dapat
+dibuka meski izin push ditolak.
+
+| Pemicu | Waktu |
+| --- | --- |
+| Kelas akan dimulai | 60 menit sebelum sesi terjadwal. Satu item per akun meski beberapa anak mengikuti sesi yang sama. |
+| Invoice SPP | H-3, hari jatuh tempo, dan H+1 mulai 09.00 WIB, sampai akhir hari yang sama. Penerima adalah semua wali dengan akses aktif ke tagihan. Tagihan lunas dan bukti bayar yang diverifikasi dilewati. |
+| Laporan perkembangan | Saat publikasi pertama untuk anak, kelompok, dan periode. Laporan yang terbit sebelum aktivasi tidak dikirim ulang. |
+
+Jalankan migrasi `AddParentNotifications20261223000000` sebelum menerapkan
+backend baru. Untuk rollout bertahap, siapkan VAPID di staging dan produksi.
+`PARENT_PUSH_NOTIFICATIONS_ENABLED=false` mematikan kanal push orang tua.
+`PARENT_NOTIFICATIONS_ENABLED=false` juga menghentikan pembuatan notifikasi
+orang tua. Riwayat tetap bisa dibaca. Pengaturan tentor menggunakan kedua flag
+yang dijelaskan di bawah. Gunakan flag untuk rollback operasional. Migration
+down menghapus riwayat notifikasi orang tua.
+
+Notifikasi memakai penerima dan relasi anak yang aktif. Akses diperiksa ulang
+saat push dikirim dan saat tautan tujuan diminta. Kotak masuk hanya menampilkan
+pesan umum ketika tujuan sudah tidak tersedia. Batas waktu push adalah saat kelas
+mulai, tengah malam hari pengingat SPP, atau 24 jam setelah laporan terbit.
+Pantau status di `notification_deliveries` berdasarkan jenis di `notifications`,
+termasuk delivery `skipped`, `failed`, dan usia delivery `pending`. Respons
+sukses provider berarti pesan diterima untuk diteruskan.
+
+## Pengingat tentor
 
 Pengingat memakai sesi konkret `class_sessions`, bukan proyeksi mingguan
 `/schedules`. Setiap menit dan setelah startup, backend membuat inbox untuk sesi
@@ -44,14 +76,14 @@ aktivasi perangkat ulang. Pada iOS/iPadOS 16.4+, buka PWA dari Home Screen.
 
 ## API dan interaksi
 
-Seluruh endpoint memakai prefix `/api/v1/notifications` dan JWT tentor aktif.
+Seluruh endpoint memakai prefix `/api/v1/notifications` dan JWT tentor atau orang tua aktif.
 Ownership diturunkan dari user dan tenant terautentikasi, bukan input pengguna.
 
 | Metode/path | Perilaku |
 | --- | --- |
 | GET `/` | Pagination `page`, `limit`, filter `unreadOnly=true/false`; response `{ data, meta }`. |
 | GET `/unread-count` | `{ count }` untuk akun saat ini. |
-| GET `/:id` | Snapshot notifikasi dan `targetUrl` ke tanggal/ID sesi terbaru atau null jika penugasan tidak tersedia. |
+| GET `/:id` | Snapshot notifikasi dan `targetUrl` ke sesi, invoice, atau laporan yang dapat diakses, atau null jika tujuan tidak tersedia. |
 | PATCH `/:id/read` | 204; idempoten, mempertahankan waktu pembacaan pertama. |
 | PATCH `/read-all` | 204; membaca notifikasi yang ada saat operasi. |
 | GET `/push/config` | `{ enabled, pushEnabled, publicKey }`. |
@@ -106,10 +138,10 @@ menandai kegagalan proses tanpa mengekspor detail internal.
    perangkat, lalu gunakan notifikasi percobaan.
 5. Periksa kelas H-1, jadwal mendadak, pembatalan, dua perangkat, dan logout.
 
-Rollback operasional: matikan kedua flag dan gunakan build sebelumnya bila
-diperlukan. Migration down menghapus seluruh data inbox dan subscription: hanya
-gunakan setelah backup dan persetujuan kehilangan riwayat, bukan untuk mematikan
-fitur sementara.
+Untuk rollback operasional pengingat tentor, matikan flag tentor dan gunakan build
+sebelumnya bila diperlukan. Mengembalikan migrasi `CreateNotifications` menghapus
+seluruh data inbox dan subscription. Lakukan setelah backup dan persetujuan
+penghapusan riwayat.
 
 Quality gates: backend lint/test/build, `npm run test:e2e`, frontend
 typecheck/lint/build. `npm run migration:verify:notifications` membuat database

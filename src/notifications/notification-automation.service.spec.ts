@@ -4,6 +4,7 @@ import notificationsConfig from '../config/notifications.config.js';
 import { NotificationAutomationService } from './notification-automation.service.js';
 import { PushSender } from './push-sender.service.js';
 import { ReminderStore } from './reminder-store.service.js';
+import { ParentNotificationsService } from './parent-notifications.service.js';
 
 describe('notification automation', () => {
   const now = Date.parse('2026-12-05T07:00:00Z');
@@ -40,6 +41,7 @@ describe('notification automation', () => {
         },
         { provide: ReminderStore, useValue: store },
         { provide: PushSender, useValue: sender },
+        { provide: ParentNotificationsService, useValue: {} },
       ],
     }).compile();
     return {

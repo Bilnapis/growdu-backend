@@ -9,6 +9,7 @@ import { NotificationsService } from './notifications.service.js';
 import { NotificationAutomationService } from './notification-automation.service.js';
 import { ReminderStore } from './reminder-store.service.js';
 import { PushSender } from './push-sender.service.js';
+import { ParentNotificationsService } from './parent-notifications.service.js';
 
 @Module({
   imports: [
@@ -25,6 +26,8 @@ import { PushSender } from './push-sender.service.js';
     ReminderStore,
     PushSender,
     NotificationAutomationService,
+    ParentNotificationsService,
   ],
+  exports: [ParentNotificationsService],
 })
 export class NotificationsModule {}

@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { createECDH, randomBytes } from 'node:crypto';
 import { request } from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
+import { generateVAPIDKeys } from 'web-push';
 import notificationsConfig from '../config/notifications.config.js';
 import { publicLookup } from '../common/security/public-network.js';
 import { PushSender } from './push-sender.service.js';
@@ -10,8 +11,7 @@ vi.mock('node:https', () => ({ request: vi.fn() }));
 
 describe('encrypted web push transport', () => {
   it('encrypts payloads and sends with VAPID, bounded TTL and checked DNS', async () => {
-    const server = createECDH('prime256v1');
-    server.generateKeys();
+    const server = generateVAPIDKeys();
     const client = createECDH('prime256v1');
     client.generateKeys();
     const end = vi.fn();
@@ -27,8 +27,8 @@ describe('encrypted web push transport', () => {
           provide: notificationsConfig.KEY,
           useValue: {
             subject: 'mailto:admin@example.com',
-            publicKey: server.getPublicKey().toString('base64url'),
-            privateKey: server.getPrivateKey().toString('base64url'),
+            publicKey: server.publicKey,
+            privateKey: server.privateKey,
           },
         },
       ],

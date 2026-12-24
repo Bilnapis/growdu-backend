@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createECDH, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +36,15 @@ import { ClassSessionEntity } from '../src/class-sessions/entities/class-session
 import { ClassSessionStudentEntity } from '../src/class-sessions/entities/class-session-student.entity.js';
 import { createParentReportFixture } from './helpers/parent-report-fixture.js';
 import type { PaymentSubmissionResponseDto } from '../src/invoices/dto/payment-submission.dto.js';
+import notificationsConfig from '../src/config/notifications.config.js';
+import { NotificationEntity } from '../src/notifications/entities/notification.entity.js';
+import { NotificationDeliveryEntity } from '../src/notifications/entities/notification-delivery.entity.js';
+import { ParentNotificationsService } from '../src/notifications/parent-notifications.service.js';
+import { ReminderStore } from '../src/notifications/reminder-store.service.js';
+import {
+  LearningReportEntity,
+  LearningReportRevisionEntity,
+} from '../src/learning-reports/entities/learning-report.entity.js';
 
 function pdfText(buffer: Buffer): string {
   const raw = buffer.toString('latin1');
@@ -66,6 +75,8 @@ describe('Parent portal (MySQL)', () => {
   const password = 'parent-e2e-password';
   const api = () => request(app.getHttpServer());
   const base = '/api/v1/parents/me';
+  const inbox = '/api/v1/notifications';
+  const at = (timestamp: string) => Date.parse(timestamp + '+07:00');
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=',
     'base64',
@@ -268,6 +279,225 @@ describe('Parent portal (MySQL)', () => {
       review,
     };
   }
+
+  it('deduplicates siblings per class, sends to both linked parents, and rechecks recipients and schedules', async () => {
+    const f = await fixture();
+    const service = app.get(ParentNotificationsService);
+    const store = app.get(ReminderStore);
+    const config = app.get<{ parentPushEnabled: boolean }>(
+      notificationsConfig.KEY,
+    );
+    const previous = config.parentPushEnabled;
+    config.parentPushEnabled = true;
+    try {
+      const key = createECDH('prime256v1');
+      key.generateKeys();
+      for (let index = 0; index < 2; index++) {
+        await api()
+          .put(inbox + '/push/subscriptions')
+          .auth(f.mother.token, { type: 'bearer' })
+          .send({
+            endpoint: `https://push.example.com/${randomUUID()}`,
+            keys: {
+              p256dh: key.getPublicKey().toString('base64url'),
+              auth: randomBytes(16).toString('base64url'),
+            },
+          })
+          .expect(200);
+      }
+      const { sessions } = await createParentReportFixture(db, f);
+      const session = sessions[0];
+      await db.manager.update(
+        ClassSessionEntity,
+        { id: session.id },
+        { status: 'scheduled' },
+      );
+      const now = at('2020-01-06T07:00:00');
+      const rows = () =>
+        db.manager.findBy(NotificationEntity, { tenantId: f.tenant.id });
+      await service.generateClasses(now - 1000);
+      expect(await rows()).toHaveLength(0);
+      await Promise.all([
+        service.generateClasses(now),
+        service.generateClasses(now),
+      ]);
+      const notifications = await rows();
+      expect(notifications.map((n) => n.userId).sort()).toEqual(
+        [f.mother.user.id, f.father.user.id].sort(),
+      );
+      const alert = notifications.find((n) => n.userId === f.mother.user.id);
+      if (!alert) throw new Error('Missing class notification');
+      const deliveries = await db.manager.findBy(NotificationDeliveryEntity, {
+        notificationId: alert.id,
+      });
+      expect(deliveries).toHaveLength(2);
+      expect(await store.context(deliveries[0], now)).not.toBeNull();
+      const detail = () =>
+        api()
+          .get(`${inbox}/${alert.id}`)
+          .auth(f.mother.token, { type: 'bearer' });
+      await detail()
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body.targetUrl).toBe(`/parent/sessions/${session.id}`),
+        );
+      await api()
+        .get(`${inbox}/${alert.id}`)
+        .auth(f.father.token, { type: 'bearer' })
+        .expect(404);
+      const outsider = await fixture();
+      await api()
+        .get(`${inbox}/${alert.id}`)
+        .auth(outsider.mother.token, { type: 'bearer' })
+        .expect(404);
+      await db.manager.update(
+        ClassSessionEntity,
+        { id: session.id },
+        { startTime: '08:30' },
+      );
+      expect(await store.context(deliveries[0], now)).toBeNull();
+      await service.generateClasses(now + 30 * 60_000);
+      expect(await rows()).toHaveLength(4);
+      await db.manager.update(
+        StudentParentEntity,
+        { parentId: f.mother.profile.id },
+        { accessStatus: EntityStatus.Inactive },
+      );
+      await detail()
+        .expect(200)
+        .expect(({ body }) => expect(body.targetUrl).toBeNull());
+      await db.manager.update(
+        ClassSessionEntity,
+        { id: session.id },
+        { status: 'cancelled' },
+      );
+      const newest = (await rows()).find(
+        (n) =>
+          n.userId === f.mother.user.id &&
+          n.pushExpiresAt !== alert.pushExpiresAt,
+      );
+      const pending = await db.manager.findOneByOrFail(
+        NotificationDeliveryEntity,
+        { notificationId: newest?.id },
+      );
+      expect(await store.context(pending, now + 30 * 60_000)).toBeNull();
+    } finally {
+      config.parentPushEnabled = previous;
+    }
+  });
+
+  it('notifies all linked guardians at the three invoice stages and skips proofs under review or paid invoices', async () => {
+    const f = await fixture();
+    const service = app.get(ParentNotificationsService);
+    const rows = () =>
+      db.manager.findBy(NotificationEntity, { tenantId: f.tenant.id });
+    const submission = await f.submit(f.second).expect(201);
+    await service.generateInvoices(at('2020-01-12T08:59:59'));
+    expect(await rows()).toHaveLength(0);
+    await service.generateInvoices(at('2020-01-12T09:00:00'));
+    await service.generateInvoices(at('2020-01-12T09:01:00'));
+    const upcoming = await rows();
+    expect(upcoming).toHaveLength(2);
+    expect(upcoming.map((n) => n.userId).sort()).toEqual(
+      [f.mother.user.id, f.father.user.id].sort(),
+    );
+    expect(
+      upcoming.every(
+        (n) =>
+          n.type === 'parent_invoice_upcoming' &&
+          n.parentTarget?.kind === 'invoice' &&
+          n.parentTarget.invoiceId === f.first.id,
+      ),
+    ).toBe(true);
+    const alert = upcoming.find((n) => n.userId === f.mother.user.id);
+    await api()
+      .get(`${inbox}/${alert?.id}`)
+      .auth(f.mother.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.targetUrl).toBe(`/parent/invoices/${f.first.id}`),
+      );
+    await db.manager.update(
+      PaymentSubmissionEntity,
+      { id: String(submission.body.id) },
+      { status: 'rejected' },
+    );
+    await service.generateInvoices(at('2020-01-15T11:00:00'));
+    expect(
+      (await rows()).filter((n) => n.type === 'parent_invoice_due'),
+    ).toHaveLength(4);
+    await db.manager.update(
+      InvoiceEntity,
+      { id: f.second.id },
+      { paidAt: new Date() },
+    );
+    await service.generateInvoices(at('2020-01-16T09:00:00'));
+    expect(
+      (await rows()).filter((n) => n.type === 'parent_invoice_overdue'),
+    ).toHaveLength(2);
+  });
+
+  it('records the first report publication per child and period through the publication API', async () => {
+    const f = await fixture();
+    const { sessions, groupId } = await createParentReportFixture(db, f);
+    const rows = () =>
+      db.manager.findBy(NotificationEntity, { tenantId: f.tenant.id });
+    for (const session of sessions) {
+      const report = await db.manager.save(LearningReportEntity, {
+        tenantId: f.tenant.id,
+        studyGroupId: groupId,
+        tutorId: session.tutorId,
+        period: '2020-01',
+      });
+      const draft = await db.manager.save(LearningReportRevisionEntity, {
+        reportId: report.id,
+        number: 1,
+        content: {
+          material: 'Fractions',
+          progress: 'Good',
+          followUp: 'Practice',
+          parentNote: '',
+        },
+      });
+      await db.manager.update(
+        LearningReportEntity,
+        { id: report.id },
+        { draftRevisionId: draft.id },
+      );
+      await api()
+        .post(`/api/v1/learning-reports/${report.id}/publications`)
+        .auth(ownerToken, { type: 'bearer' })
+        .set('X-Tenant-Id', f.tenant.id)
+        .send({ version: 1 })
+        .expect(201);
+      expect(await rows()).toHaveLength(4);
+    }
+    const alert = (await rows()).find(
+      (n) =>
+        n.userId === f.father.user.id &&
+        n.parentTarget?.kind === 'report' &&
+        n.parentTarget.studentId === f.children[0].id,
+    );
+    await api()
+      .get(`${inbox}/${alert?.id}`)
+      .auth(f.father.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.targetUrl).toBe(
+          `/parent/reports/${f.children[0].id}/${groupId}?period=2020-01`,
+        );
+        expect(body.body).not.toContain(f.children[0].name);
+      });
+    await api()
+      .patch(`${inbox}/${alert?.id}/read`)
+      .auth(f.father.token, { type: 'bearer' })
+      .expect(204);
+    await api()
+      .get(inbox + '/unread-count')
+      .auth(f.father.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) => expect(body.count).toBe(1));
+  });
 
   it('updates the signed-in parent contact profile and preserves the login email', async () => {
     const f = await fixture();

@@ -30,6 +30,8 @@ import {
   sourceFingerprint,
 } from './report-rules.js';
 import { emptyContent } from './report-types.js';
+import { ParentNotificationsService } from '../notifications/parent-notifications.service.js';
+import { retryNotificationDeadlock } from '../notifications/notification-queue.js';
 
 type GroupRow = {
   id: string;
@@ -44,7 +46,10 @@ type GroupRow = {
 
 @Injectable()
 export class ReportsService {
-  constructor(readonly source: ReportSourceService) {}
+  constructor(
+    readonly source: ReportSourceService,
+    private readonly parentNotifications: ParentNotificationsService,
+  ) {}
   private async groupQuery(
     user: AuthenticatedUser,
     query: ReportGroupQueryDto,
@@ -463,49 +468,52 @@ export class ReportsService {
     });
   }
   async publish(user: AuthenticatedUser, id: string, version: number) {
-    return this.source.db.transaction(async (m) => {
-      const report = await this.mutable(m, user, id, version);
-      const revision = await this.draft(m, report);
-      const scope = await this.source.load(
-        m,
-        report.tenantId,
-        report.studyGroupId,
-        report.period,
-      );
-      const snapshot = scope.snapshots.get(report.tutorId);
-      const requireAttendance = user.role !== 'tutor';
-      if (
-        !snapshot ||
-        !readyToPublish(revision.content, snapshot.sessions, {
-          requireAttendance,
-        })
-      )
-        throw new BadRequestException(
-          requireAttendance
-            ? 'Lengkapi materi, perkembangan, tindak lanjut, dan presensi seluruh sesi sebelum menerbitkan.'
-            : 'Lengkapi materi, perkembangan, dan tindak lanjut. Laporan harus memiliki sesi pada periode ini dengan daftar siswa.',
+    return retryNotificationDeadlock(() =>
+      this.source.db.transaction(async (m) => {
+        const report = await this.mutable(m, user, id, version);
+        const revision = await this.draft(m, report);
+        const scope = await this.source.load(
+          m,
+          report.tenantId,
+          report.studyGroupId,
+          report.period,
         );
-      const notes = await m.findBy(LearningReportStudentNoteEntity, {
-        revisionId: revision.id,
-      });
-      this.validateNotes(
-        notes.map((n) => n.studentId),
-        new Set(
-          snapshot.sessions.flatMap((s) =>
-            s.students.map((student) => student.id),
+        const snapshot = scope.snapshots.get(report.tutorId);
+        const requireAttendance = user.role !== 'tutor';
+        if (
+          !snapshot ||
+          !readyToPublish(revision.content, snapshot.sessions, {
+            requireAttendance,
+          })
+        )
+          throw new BadRequestException(
+            requireAttendance
+              ? 'Lengkapi materi, perkembangan, tindak lanjut, dan presensi seluruh sesi sebelum menerbitkan.'
+              : 'Lengkapi materi, perkembangan, dan tindak lanjut. Laporan harus memiliki sesi pada periode ini dengan daftar siswa.',
+          );
+        const notes = await m.findBy(LearningReportStudentNoteEntity, {
+          revisionId: revision.id,
+        });
+        this.validateNotes(
+          notes.map((n) => n.studentId),
+          new Set(
+            snapshot.sessions.flatMap((s) =>
+              s.students.map((student) => student.id),
+            ),
           ),
-        ),
-      );
-      revision.snapshot = snapshot;
-      revision.publishedAt = new Date();
-      await m.save(revision);
-      report.publishedRevisionId = revision.id;
-      report.draftRevisionId = null;
-      report.version++;
-      await m.save(report);
-      await this.event(m, id, user.id, 'published', revision.number);
-      return { id, version: report.version };
-    });
+        );
+        revision.snapshot = snapshot;
+        revision.publishedAt = new Date();
+        await m.save(revision);
+        report.publishedRevisionId = revision.id;
+        report.draftRevisionId = null;
+        report.version++;
+        await m.save(report);
+        await this.event(m, id, user.id, 'published', revision.number);
+        await this.parentNotifications.reportPublished(m, report, revision);
+        return { id, version: report.version };
+      }),
+    );
   }
   async revise(user: AuthenticatedUser, id: string, dto: ReviseReportDto) {
     if (user.role === 'tutor')

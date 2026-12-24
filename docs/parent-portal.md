@@ -101,6 +101,8 @@ Persetujuan berulang tidak menggandakan payment. Bukti dan hasil pemeriksaan
 sebelumnya tetap tersimpan. Pengajuan pending belum menghentikan keterlambatan
 atau membuka blokir SPP. Pelunasan tidak membatalkan penonaktifan administratif.
 
-Portal tidak mencakup cicilan atau payment gateway. Status diperbarui saat
-halaman dimuat ulang atau kembali difokuskan; tidak ada notifikasi email/push
-baru dari fitur ini.
+Portal tidak mencakup cicilan atau payment gateway. Status pembayaran
+diperbarui saat halaman dimuat ulang atau kembali difokuskan.
+
+Portal menyediakan kotak masuk dan Web Push untuk pengingat kelas, pengingat
+SPP, dan penerbitan laporan. Lihat [aturan notifikasi dan konfigurasi](notifications.md).

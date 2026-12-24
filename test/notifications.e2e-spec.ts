@@ -254,7 +254,18 @@ describe('Tutor notifications (e2e)', () => {
   });
   it('deduplicates device registration and dispatch, supports late opt-in and skips revoked sessions', async () => {
     await store.generate(now, true);
-    expect(await db.manager.count(NotificationDeliveryEntity)).toBe(0);
+    const deliveriesInTenant = () =>
+      db
+        .getRepository(NotificationDeliveryEntity)
+        .createQueryBuilder('d')
+        .innerJoin(
+          NotificationEntity,
+          'n',
+          'n.id=d.notification_id AND n.tenant_id=:tenantId',
+          { tenantId },
+        )
+        .getMany();
+    expect(await deliveriesInTenant()).toHaveLength(0);
     const input = subscription('first');
     const a = await request(app.getHttpServer())
       .put(`${path}/push/subscriptions`)
@@ -291,11 +302,11 @@ describe('Tutor notifications (e2e)', () => {
         userId: tutor.userId ?? '',
       }),
     ).toBe(1);
-    const deliveries = await db.manager.find(NotificationDeliveryEntity);
+    const deliveries = await deliveriesInTenant();
     expect(deliveries).toHaveLength(2);
     const [firstClaims, secondClaims] = await Promise.all([
-      store.claim(now + 60_000),
-      store.claim(now + 60_000),
+      store.claim(now + 60_000, false),
+      store.claim(now + 60_000, false),
     ]);
     expect(
       new Set([...firstClaims, ...secondClaims].map((d) => d.id)).size,
@@ -374,9 +385,9 @@ describe('Tutor notifications (e2e)', () => {
       .send(subscription('lease-recovery'))
       .expect(200);
     await store.generate(now, true);
-    const [first] = await store.claim(now);
-    expect(await store.claim(now + 119_999)).toHaveLength(0);
-    const [recovered] = await store.claim(now + 120_000);
+    const [first] = await store.claim(now, false);
+    expect(await store.claim(now + 119_999, false)).toHaveLength(0);
+    const [recovered] = await store.claim(now + 120_000, false);
     expect(recovered.attempts).toBe(2);
     expect(recovered.claimToken).not.toBe(first.claimToken);
     await store.finish(first, 'sent', 201);
@@ -388,7 +399,7 @@ describe('Tutor notifications (e2e)', () => {
       ).status,
     ).toBe('processing');
     await store.finish(recovered, 'pending', 503, now + 180_000);
-    const [retry] = await store.claim(now + 180_000);
+    const [retry] = await store.claim(now + 180_000, false);
     expect(retry.attempts).toBe(3);
     await store.finish(retry, 'failed', 410);
     expect(

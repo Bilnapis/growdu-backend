@@ -17,10 +17,12 @@ import { ParentsModule } from '../parents/parents.module.js';
 import { ParentReportsService } from './parent-reports.service.js';
 import { ParentReportsController } from './parent-reports.controller.js';
 import { ReportsController } from './reports.controller.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 
 @Module({
   imports: [
     ParentsModule,
+    NotificationsModule,
     TypeOrmModule.forFeature([
       LearningReportEntity,
       LearningReportRevisionEntity,

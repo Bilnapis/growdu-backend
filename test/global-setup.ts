@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { AddParentNotifications20261223000000 } from '../src/database/migrations/20261223000000-AddParentNotifications.js';
 import { CreateParentPaymentSubmissions20261206000000 } from '../src/database/migrations/20261206000000-CreateParentPaymentSubmissions.js';
 import { CreateNotifications20261205000000 } from '../src/database/migrations/20261205000000-CreateNotifications.js';
 import { UseCalendarPayrollPeriods20261123000000 } from '../src/database/migrations/20261123000000-UseCalendarPayrollPeriods.js';
@@ -72,6 +73,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         UseCalendarPayrollPeriods20261123000000,
         CreateNotifications20261205000000,
         CreateParentPaymentSubmissions20261206000000,
+        AddParentNotifications20261223000000,
       ],
       synchronize: false,
       migrationsRun: false,
