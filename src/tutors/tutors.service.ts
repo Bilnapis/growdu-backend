@@ -25,6 +25,7 @@ import {
   UpdateTutorDto,
 } from './dto/tutor-input.dto.js';
 import {
+  TutorListItemResponseDto,
   TutorResponseDto,
   TutorsSummaryResponseDto,
 } from './dto/tutor-response.dto.js';
@@ -72,13 +73,20 @@ export class TutorsService {
   async findAll(
     tenantId: string,
     query: TutorsQueryDto,
-  ): Promise<PaginatedResponse<TutorResponseDto>> {
+  ): Promise<PaginatedResponse<TutorListItemResponseDto>> {
     const [tutors, total] = await this.tutorsRepository.findPage(
       tenantId,
       query,
     );
+    const groupsByTutor = await this.tutorsRepository.findStudyGroupsByTutorIds(
+      tenantId,
+      tutors.map(({ id }) => id),
+    );
     return {
-      data: tutors.map(TutorResponseDto.fromEntity),
+      data: tutors.map((tutor) => ({
+        ...TutorResponseDto.fromEntity(tutor),
+        studyGroups: groupsByTutor.get(tutor.id) ?? [],
+      })),
       meta: createPaginationMeta(query.page, query.limit, total),
     };
   }

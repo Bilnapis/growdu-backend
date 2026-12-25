@@ -38,6 +38,7 @@ import {
   UpdateTutorDto,
 } from './dto/tutor-input.dto.js';
 import {
+  TutorListItemResponseDto,
   TutorResponseDto,
   TutorsSummaryResponseDto,
 } from './dto/tutor-response.dto.js';
@@ -86,11 +87,11 @@ export class TutorsController {
   }
 
   @Get()
-  @ApiPaginatedResponse(TutorResponseDto)
+  @ApiPaginatedResponse(TutorListItemResponseDto)
   findAll(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: TutorsQueryDto,
-  ): Promise<PaginatedResponse<TutorResponseDto>> {
+  ): Promise<PaginatedResponse<TutorListItemResponseDto>> {
     return this.tutorsService.findAll(user.tenantId, query);
   }
 

@@ -98,7 +98,7 @@ export class ReminderStore {
           eventKey: reminderKey(s, s.userId),
           type: 'session_reminder',
           title: 'Pengingat jadwal mengajar',
-          body: `Kelas ${s.studyGroupName} dimulai pukul ${s.startTime.slice(0, 5)} WIB.${s.roomName ? ' Ruang: ' + s.roomName + '.' : ''}`,
+          body: `Kelas ${s.studyGroupName} dimulai pukul ${s.startTime.slice(0, 5)} WIB.`,
           seriesId: s.seriesId,
           occurrenceDate: s.occurrenceDate,
           tutorId: s.tutorId,

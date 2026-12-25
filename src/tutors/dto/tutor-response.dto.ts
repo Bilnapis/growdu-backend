@@ -83,3 +83,16 @@ export class TutorResponseDto {
     };
   }
 }
+
+export class TutorStudyGroupResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  name: string;
+}
+
+export class TutorListItemResponseDto extends TutorResponseDto {
+  @ApiProperty({ type: [TutorStudyGroupResponseDto] })
+  studyGroups: TutorStudyGroupResponseDto[];
+}

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { StudyGroupScheduleEntity } from '../../study-groups/entities/study-group-schedule.entity.js';
+import { latestStudyGroupConfigurationId } from '../../study-groups/repositories/latest-study-group-configuration.js';
 import { TutorsQueryDto } from '../dto/tutor-input.dto.js';
 import { TutorEntity } from '../entities/tutor.entity.js';
 
@@ -50,5 +52,38 @@ export class TutorsRepository {
       .skip((query.page - 1) * query.limit)
       .take(query.limit)
       .getManyAndCount();
+  }
+
+  async findStudyGroupsByTutorIds(tenantId: string, tutorIds: string[]) {
+    const groupsByTutor = new Map<string, { id: string; name: string }[]>();
+    if (tutorIds.length === 0) return groupsByTutor;
+
+    const rows = await this.repository.manager
+      .createQueryBuilder(StudyGroupScheduleEntity, 'schedule')
+      .innerJoin(
+        'schedule.studyGroup',
+        'studyGroup',
+        'studyGroup.tenant_id = schedule.tenant_id',
+      )
+      .where('schedule.tenant_id = :tenantId', { tenantId })
+      .andWhere('schedule.tutor_id IN (:...tutorIds)', { tutorIds })
+      .andWhere(
+        `schedule.configuration_id <=> ${latestStudyGroupConfigurationId('studyGroup')}`,
+      )
+      .select('schedule.tutor_id', 'tutorId')
+      .addSelect('studyGroup.id', 'id')
+      .addSelect('studyGroup.name', 'name')
+      .distinct(true)
+      .orderBy('studyGroup.name', 'ASC')
+      .addOrderBy('studyGroup.id', 'ASC')
+      .getRawMany<{ tutorId: string; id: string; name: string }>();
+
+    for (const { tutorId, id, name } of rows) {
+      const groups = groupsByTutor.get(tutorId);
+      if (groups) groups.push({ id, name });
+      else groupsByTutor.set(tutorId, [{ id, name }]);
+    }
+
+    return groupsByTutor;
   }
 }

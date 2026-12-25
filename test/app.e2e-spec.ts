@@ -1,12 +1,14 @@
 import { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
 import { configureApplication } from './../src/app.setup.js';
 import { AuthSessionEntity } from './../src/auth/entities/auth-session.entity.js';
+import { StudyGroupConfigurationEntity } from '../src/class-sessions/entities/study-group-configuration.entity.js';
 import { EntityStatus } from './../src/common/enums/entity-status.enum.js';
 import { OperatorEntity } from './../src/operators/entities/operator.entity.js';
 import { OwnerEntity } from './../src/owners/entities/owner.entity.js';
@@ -20,6 +22,8 @@ import {
   StudentEntity,
   StudentGender,
 } from './../src/students/entities/student.entity.js';
+import { StudyGroupScheduleEntity } from '../src/study-groups/entities/study-group-schedule.entity.js';
+import { StudyGroupEntity } from '../src/study-groups/entities/study-group.entity.js';
 import { TenantEntity } from './../src/tenants/entities/tenant.entity.js';
 import { TutorEntity } from './../src/tutors/entities/tutor.entity.js';
 import { UserEntity, UserRole } from './../src/users/entities/user.entity.js';
@@ -648,6 +652,89 @@ describe('AppController (e2e)', () => {
       .set('Origin', 'http://localhost:5173')
       .set('Cookie', third.cookie ?? '')
       .expect(401);
+  });
+
+  it('lists each tutor group once using the latest schedule configuration', async () => {
+    const manager = dataSource.manager;
+    const [assigned, previous] = await manager.save(
+      TutorEntity,
+      ['Assigned', 'Previous'].map((name) =>
+        manager.create(TutorEntity, {
+          tenantId: ids.tenantId,
+          name: `Tutor group fixture ${name}`,
+          phoneNumber: '081234567890',
+          sessionRate: '100000.00',
+        }),
+      ),
+    );
+    const [firstGroup, secondGroup] = await manager.save(
+      StudyGroupEntity,
+      ['Kelompok A', 'Kelompok B'].map((name) => ({
+        tenantId: ids.tenantId,
+        name,
+      })),
+    );
+
+    async function saveSchedule(
+      studyGroupId: string,
+      tutorId: string,
+      effectiveFrom: string,
+      days: number[],
+    ) {
+      const configuration = await manager.save(StudyGroupConfigurationEntity, {
+        tenantId: ids.tenantId,
+        studyGroupId,
+        effectiveFrom,
+        effectiveUntil: `${effectiveFrom.slice(0, 7)}-28`,
+      });
+      await manager.save(
+        StudyGroupScheduleEntity,
+        days.map((dayOfWeek, sortOrder) => ({
+          tenantId: ids.tenantId,
+          studyGroupId,
+          configurationId: configuration.id,
+          tutorId,
+          dayOfWeek,
+          startTime: '10:00',
+          endTime: '11:00',
+          sortOrder,
+          seriesId: randomUUID(),
+        })),
+      );
+    }
+
+    await saveSchedule(firstGroup.id, previous.id, '2026-01-01', [1]);
+    await saveSchedule(firstGroup.id, assigned.id, '2026-02-01', [1, 2]);
+    await saveSchedule(secondGroup.id, assigned.id, '2026-02-01', [3]);
+
+    const operator = sessions.get(UserRole.Operator)!;
+    await request(app.getHttpServer())
+      .get('/api/v1/tutors')
+      .auth(operator.accessToken, { type: 'bearer' })
+      .query({ search: 'Tutor group fixture' })
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.meta.total).toBe(2);
+        expect(body.data).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: assigned.id,
+              studyGroups: [
+                { id: firstGroup.id, name: firstGroup.name },
+                { id: secondGroup.id, name: secondGroup.name },
+              ],
+            }),
+            expect.objectContaining({ id: previous.id, studyGroups: [] }),
+          ]),
+        );
+      });
+
+    await request(app.getHttpServer())
+      .get('/api/v1/study-groups')
+      .auth(operator.accessToken, { type: 'bearer' })
+      .query({ tutorId: assigned.id })
+      .expect(200)
+      .expect(({ body }) => expect(body.meta.total).toBe(2));
   });
 
   it("lists only a tutor's students with safe fields, search, pagination and current memberships", async () => {

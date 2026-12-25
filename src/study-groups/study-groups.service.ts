@@ -29,6 +29,7 @@ import { StudyGroupStudentEntity } from './entities/study-group-student.entity.j
 import { StudyGroupEntity } from './entities/study-group.entity.js';
 import { StudentEntity } from '../students/entities/student.entity.js';
 import { StudyGroupFormOptionsDto, StudyGroupStudentOptionDto } from './dto/study-group-options.dto.js';
+import { latestStudyGroupConfigurationId } from './repositories/latest-study-group-configuration.js';
 
 @Injectable()
 export class StudyGroupsService {
@@ -76,21 +77,22 @@ export class StudyGroupsService {
       .getRepository(StudyGroupEntity)
       .createQueryBuilder('group')
       .where('group.tenant_id = :tenantId', { tenantId });
+    const latestConfigurationId = latestStudyGroupConfigurationId('group');
     if (query.search)
       groups.andWhere(
-        '(group.name LIKE :search OR EXISTS (SELECT 1 FROM study_group_schedules s INNER JOIN tutors t ON t.id = s.tutor_id WHERE s.study_group_id = group.id AND s.configuration_id = (SELECT c.id FROM study_group_configurations c WHERE c.study_group_id = group.id AND c.superseded_at IS NULL ORDER BY c.effective_from DESC, c.created_at DESC LIMIT 1) AND t.name LIKE :search))',
+        `(group.name LIKE :search OR EXISTS (SELECT 1 FROM study_group_schedules s INNER JOIN tutors t ON t.id = s.tutor_id WHERE s.study_group_id = group.id AND s.configuration_id = ${latestConfigurationId} AND t.name LIKE :search))`,
         { search: `%${query.search}%` },
       );
     if (query.status)
       groups.andWhere('group.status = :status', { status: query.status });
     if (query.tutorId)
       groups.andWhere(
-        'EXISTS (SELECT 1 FROM study_group_schedules s WHERE s.study_group_id = group.id AND s.configuration_id = (SELECT c.id FROM study_group_configurations c WHERE c.study_group_id = group.id AND c.superseded_at IS NULL ORDER BY c.effective_from DESC, c.created_at DESC LIMIT 1) AND s.tutor_id = :tutorId)',
+        `EXISTS (SELECT 1 FROM study_group_schedules s WHERE s.study_group_id = group.id AND s.configuration_id = ${latestConfigurationId} AND s.tutor_id = :tutorId)`,
         { tutorId: query.tutorId },
       );
     if (query.dayOfWeek)
       groups.andWhere(
-        'EXISTS (SELECT 1 FROM study_group_schedules s WHERE s.study_group_id = group.id AND s.configuration_id = (SELECT c.id FROM study_group_configurations c WHERE c.study_group_id = group.id AND c.superseded_at IS NULL ORDER BY c.effective_from DESC, c.created_at DESC LIMIT 1) AND s.day_of_week = :dayOfWeek)',
+        `EXISTS (SELECT 1 FROM study_group_schedules s WHERE s.study_group_id = group.id AND s.configuration_id = ${latestConfigurationId} AND s.day_of_week = :dayOfWeek)`,
         { dayOfWeek: query.dayOfWeek },
       );
     const [entities, total] = await groups
