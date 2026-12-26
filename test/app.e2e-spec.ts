@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
@@ -11,9 +12,11 @@ import { AuthSessionEntity } from './../src/auth/entities/auth-session.entity.js
 import { StudyGroupConfigurationEntity } from '../src/class-sessions/entities/study-group-configuration.entity.js';
 import { EntityStatus } from './../src/common/enums/entity-status.enum.js';
 import { OperatorEntity } from './../src/operators/entities/operator.entity.js';
+import { OperatorMenu } from './../src/operators/menu-permissions.js';
 import { OwnerEntity } from './../src/owners/entities/owner.entity.js';
 import { PasswordHashService } from './../src/common/security/password-hash.service.js';
 import { ParentEntity } from './../src/parents/entities/parent.entity.js';
+import { PlatformAdminEntity } from './../src/platform-admin/entities/platform-admin.entity.js';
 import {
   ParentRelationship,
   StudentParentEntity,
@@ -22,6 +25,7 @@ import {
   StudentEntity,
   StudentGender,
 } from './../src/students/entities/student.entity.js';
+import { createStudentImportTemplate } from './../src/students/student-import-workbook.js';
 import { StudyGroupScheduleEntity } from '../src/study-groups/entities/study-group-schedule.entity.js';
 import { StudyGroupEntity } from '../src/study-groups/entities/study-group.entity.js';
 import { TenantEntity } from './../src/tenants/entities/tenant.entity.js';
@@ -36,6 +40,7 @@ interface LoginResult {
 
 interface SeedIds {
   tenantId: string;
+  otherTenantId: string;
   tutorId: string;
   parentId: string;
   studentId: string;
@@ -258,6 +263,7 @@ describe('AppController (e2e)', () => {
 
       return {
         tenantId: tenant.id,
+        otherTenantId: otherTenant.id,
         ownerId: ownerUser.id,
         tutorId: tutor.id,
         parentId: parent.id,
@@ -316,6 +322,243 @@ describe('AppController (e2e)', () => {
 
   it('protects domain routes with bearer authentication', () => {
     return request(app.getHttpServer()).get('/api/v1/tenants/me').expect(401);
+  });
+
+  it('authorizes student workbook import for owners and operators with menu access', async () => {
+    const path = '/api/v1/students/import';
+    const server = request(app.getHttpServer());
+    const owner = sessions.get(UserRole.Owner)!;
+    const operator = sessions.get(UserRole.Operator)!;
+    const profile = await dataSource
+      .getRepository(OperatorEntity)
+      .findOneByOrFail({
+        tenantId: ids.tenantId,
+        name: 'Operator E2E',
+      });
+    const ownerToken = `Bearer ${owner.accessToken}`;
+    const operatorToken = `Bearer ${operator.accessToken}`;
+    const operatorRepository = dataSource.getRepository(OperatorEntity);
+    await server
+      .get(`${path}/template`)
+      .set('Authorization', ownerToken)
+      .set('X-Tenant-Id', ids.tenantId)
+      .expect(
+        'Content-Disposition',
+        'attachment; filename="template-siswa.xlsx"',
+      )
+      .expect(200);
+    await server
+      .get(`${path}/template`)
+      .set('Authorization', operatorToken)
+      .expect(200);
+    await server
+      .get(`${path}/template`)
+      .set('Authorization', operatorToken)
+      .set('X-Tenant-Id', ids.otherTenantId)
+      .expect(403);
+
+    try {
+      await operatorRepository.update(profile.id, {
+        menuPermissions: [OperatorMenu.Dashboard],
+      });
+      for (const token of [
+        operatorToken,
+        ...[UserRole.Tutor, UserRole.Parent].map(
+          (role) => `Bearer ${sessions.get(role)!.accessToken}`,
+        ),
+      ]) {
+        await server
+          .get(`${path}/template`)
+          .set('Authorization', token)
+          .expect(403);
+        await server
+          .post(`${path}/preview`)
+          .set('Authorization', token)
+          .expect(403);
+        await server.post(path).set('Authorization', token).expect(403);
+      }
+    } finally {
+      await operatorRepository.update(profile.id, {
+        menuPermissions: profile.menuPermissions,
+      });
+    }
+
+    const admins = dataSource.getRepository(PlatformAdminEntity);
+    const admin = await admins.save({
+      email: 'student-import-platform@example.com',
+      passwordHash: await app.get(PasswordHashService).hash(password),
+      status: EntityStatus.Active,
+    });
+    try {
+      const { body } = await server
+        .post('/api/v1/platform-admin/auth/login')
+        .send({ email: admin.email, password })
+        .expect(200);
+      const platformToken = `Bearer ${body.accessToken}`;
+      await server
+        .get(`${path}/template`)
+        .set('Authorization', platformToken)
+        .expect(401);
+      await server
+        .post(`${path}/preview`)
+        .set('Authorization', platformToken)
+        .expect(401);
+      await server.post(path).set('Authorization', platformToken).expect(401);
+    } finally {
+      await admins.delete(admin.id);
+    }
+  });
+
+  it('previews without saving and imports student profiles atomically in the selected tenant', async () => {
+    const path = '/api/v1/students/import';
+    const server = request(app.getHttpServer());
+    const ownerToken = `Bearer ${sessions.get(UserRole.Owner)!.accessToken}`;
+    const operatorToken = `Bearer ${sessions.get(UserRole.Operator)!.accessToken}`;
+    const students = dataSource.getRepository(StudentEntity);
+    const name = `Siswa Impor ${randomUUID()}`;
+    const address = 'Jalan Melati 8';
+    const phone = '081234567890';
+    const profile = [
+      name,
+      'Perempuan',
+      'SMP Merdeka',
+      'SMP Kelas 8',
+      address,
+      phone,
+      'Nonaktif',
+    ];
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(
+      Uint8Array.from(await createStudentImportTemplate()).buffer,
+    );
+    const sheet = workbook.getWorksheet('Data Siswa')!;
+    const upload = async () => Buffer.from(await workbook.xlsx.writeBuffer());
+    sheet.getRow(3).values = profile;
+    try {
+      await server
+        .post(`${path}/preview`)
+        .set('Authorization', operatorToken)
+        .attach('file', await upload(), 'siswa.xlsx')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toMatchObject({
+            totalCount: 1,
+            validCount: 1,
+            invalidCount: 0,
+            issues: [],
+            sample: [{ row: 3, name }],
+          });
+          expect(body.sample[0]).not.toHaveProperty('studentCode');
+        });
+      expect(await students.countBy({ name })).toBe(0);
+
+      for (let row = 4; row <= 13; row++) {
+        sheet.getRow(row).values = [`${name} ${row}`, ...profile.slice(1)];
+      }
+      sheet.getCell('F13').value = null;
+      await server
+        .post(`${path}/preview`)
+        .set('Authorization', operatorToken)
+        .attach('file', await upload(), 'siswa.xlsx')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.validCount).toBe(11);
+          expect(body.sample).toHaveLength(10);
+          expect(body.rows).toHaveLength(11);
+          expect(body.rows[0]).toMatchObject({ row: 3, address, phoneNumber: phone });
+          expect(body.rows[10]).toMatchObject({
+            row: 13,
+            name: `${name} 13`,
+            address,
+            phoneNumber: null,
+          });
+          expect(body.rows[10]).not.toHaveProperty('studentCode');
+        });
+      for (let row = 4; row <= 13; row++) sheet.getRow(row).values = [];
+
+      sheet.getRow(4).values = [name, 'Perempuan'];
+      await server
+        .post(path)
+        .set('Authorization', ownerToken)
+        .set('X-Tenant-Id', ids.tenantId)
+        .attach('file', await upload(), 'siswa.xlsx')
+        .expect(422)
+        .expect(({ body }) =>
+          expect(body.details.issues).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ row: 4, column: 'Sekolah' }),
+            ]),
+          ),
+        );
+      expect(await students.countBy({ name })).toBe(0);
+
+      sheet.getRow(4).values = [
+        ` ${name.toUpperCase()} `,
+        ...profile.slice(1, 6),
+        'Aktif',
+      ];
+      await server
+        .post(`${path}/preview`)
+        .set('Authorization', operatorToken)
+        .attach('file', await upload(), 'siswa.xlsx')
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            validCount: 0,
+            invalidCount: 2,
+            issues: [{ row: 3 }, { row: 4 }],
+          }),
+        );
+      sheet.getRow(4).values = [];
+
+      const file = await upload();
+      const outcomes = await Promise.all(
+        [ownerToken, operatorToken].map((token) =>
+          server
+            .post(path)
+            .set('Authorization', token)
+            .set('X-Tenant-Id', ids.tenantId)
+            .attach('file', file, 'siswa.xlsx'),
+        ),
+      );
+      expect(outcomes.map(({ status }) => status).sort()).toEqual([201, 409]);
+      expect(outcomes.find(({ status }) => status === 409)?.body).toMatchObject(
+        { details: { issues: [{ row: 3 }] } },
+      );
+      expect(outcomes.find(({ status }) => status === 201)?.body).toEqual({
+        importedCount: 1,
+      });
+      const student = await students.findOneByOrFail({
+        name,
+        tenantId: ids.tenantId,
+      });
+      expect(student).toMatchObject({
+        phoneNumber: phone,
+        status: EntityStatus.Inactive,
+        administrativeStatus: EntityStatus.Inactive,
+      });
+      expect(student.studentCode).toMatch(/^STD-[A-F0-9]{24}$/);
+      expect(await students.countBy({ name, tenantId: ids.tenantId })).toBe(1);
+
+      sheet.getCell('E3').value = `${address} B`;
+      await server
+        .post(path)
+        .set('Authorization', operatorToken)
+        .attach('file', await upload(), 'siswa.xlsx')
+        .expect(201);
+      expect(await students.countBy({ name, tenantId: ids.tenantId })).toBe(2);
+      await server
+        .post(path)
+        .set('Authorization', ownerToken)
+        .set('X-Tenant-Id', ids.otherTenantId)
+        .attach('file', file, 'siswa.xlsx')
+        .expect(201);
+      expect(
+        await students.countBy({ name, tenantId: ids.otherTenantId }),
+      ).toBe(1);
+    } finally {
+      await students.delete({ name });
+    }
   });
 
   it('rejects non-whitelisted request properties', () => {
@@ -764,6 +1007,106 @@ describe('AppController (e2e)', () => {
           },
         ]);
       });
+  });
+
+  it('creates and resets parent portal credentials while saving the parent profile', async () => {
+    const owner = sessions.get(UserRole.Owner)!;
+    const operator = sessions.get(UserRole.Operator)!;
+    const api = request(app.getHttpServer());
+    const ownerHeaders = {
+      Authorization: `Bearer ${owner.accessToken}`,
+      'X-Tenant-Id': ids.tenantId,
+    };
+    const operatorHeader = { Authorization: `Bearer ${operator.accessToken}` };
+    const profile = {
+      name: 'Integrated Portal Parent',
+      phoneNumber: '+6281200000013',
+      contactEmail: 'integrated-parent@example.com',
+    };
+    const portalPassword = 'Parent-Portal-Initial-123';
+    const resetPassword = 'Parent-Portal-Updated-456';
+
+    await api
+      .post('/api/v1/parents')
+      .set(operatorHeader)
+      .send({ ...profile, portalPassword })
+      .expect(403);
+    await api
+      .post('/api/v1/parents')
+      .set(ownerHeaders)
+      .send({ ...profile, portalPassword: 'too short' })
+      .expect(400);
+    await api
+      .post('/api/v1/parents')
+      .set(ownerHeaders)
+      .send({ ...profile, status: EntityStatus.Inactive, portalPassword })
+      .expect(409);
+    await api
+      .post('/api/v1/parents')
+      .set(ownerHeaders)
+      .send({ ...profile, contactEmail: 'owner@example.com', portalPassword })
+      .expect(409);
+    await api
+      .get('/api/v1/parents')
+      .set(ownerHeaders)
+      .query({ search: profile.name })
+      .expect(200)
+      .expect(({ body }) => expect(body.data).toEqual([]));
+
+    const created = await api
+      .post('/api/v1/parents')
+      .set(ownerHeaders)
+      .send({ ...profile, portalPassword })
+      .expect(201);
+    expect(created.body.userId).toEqual(expect.any(String));
+    expect(created.body).not.toHaveProperty('portalPassword');
+    expect(created.body).not.toHaveProperty('passwordHash');
+    const path = `/api/v1/parents/${created.body.id as string}`;
+    await api
+      .patch(path)
+      .set(operatorHeader)
+      .send({ portalPassword: resetPassword })
+      .expect(403);
+    await api
+      .patch(path)
+      .set(ownerHeaders)
+      .send({ contactEmail: 'new-contact@example.com' })
+      .expect(200);
+    const signedIn = await login(profile.contactEmail, portalPassword);
+    expect(signedIn.response.status).toBe(200);
+    const token = signedIn.response.body.accessToken as string;
+    await api
+      .patch(path)
+      .set(ownerHeaders)
+      .send({ portalPassword: resetPassword })
+      .expect(200);
+    await api
+      .get('/api/v1/parents/me')
+      .auth(token, { type: 'bearer' })
+      .expect(401);
+    expect(
+      (await login(profile.contactEmail, portalPassword)).response.status,
+    ).toBe(401);
+    const updatedLogin = await login(profile.contactEmail, resetPassword);
+    expect(updatedLogin.response.status).toBe(200);
+    expect(updatedLogin.response.body.user.id).toBe(created.body.userId);
+
+    const existingEmail = 'profile-before-account@example.com';
+    const existing = await api
+      .post('/api/v1/parents')
+      .set(operatorHeader)
+      .send({ ...profile, contactEmail: existingEmail })
+      .expect(201);
+    expect(existing.body.userId).toBeNull();
+    await api
+      .patch(`/api/v1/parents/${existing.body.id as string}`)
+      .set(ownerHeaders)
+      .send({ portalPassword })
+      .expect(200)
+      .expect(({ body }) => expect(body.userId).toEqual(expect.any(String)));
+    expect((await login(existingEmail, portalPassword)).response.status).toBe(
+      200,
+    );
   });
 
   it('saves multiple parent-student links atomically and preserves an existing primary parent', async () => {

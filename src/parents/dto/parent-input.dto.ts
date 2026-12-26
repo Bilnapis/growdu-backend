@@ -21,7 +21,23 @@ const trim = ({ value }: { value: unknown }) =>
 const normalizeEmail = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().toLowerCase() : value;
 
-class ParentStudentIdsDto {
+class ParentProfileOptionsDto {
+  @ApiPropertyOptional({
+    type: String,
+    minLength: 12,
+    maxLength: 128,
+    writeOnly: true,
+    description:
+      'Owner only. Creates a portal account using the contact email or resets the linked account password.',
+  })
+  @ValidateIf(
+    (_dto: ParentProfileOptionsDto, value: unknown) => value !== undefined,
+  )
+  @IsString()
+  @MinLength(12)
+  @MaxLength(128)
+  portalPassword?: string;
+
   @ApiPropertyOptional({
     type: 'array',
     items: { type: 'string', format: 'uuid' },
@@ -29,7 +45,7 @@ class ParentStudentIdsDto {
       'Complete selection of linked students. Omit to preserve existing links on update.',
   })
   @ValidateIf(
-    (_dto: ParentStudentIdsDto, value: unknown) => value !== undefined,
+    (_dto: ParentProfileOptionsDto, value: unknown) => value !== undefined,
   )
   @Transform(({ value }: { value: unknown }) =>
     Array.isArray(value)
@@ -44,7 +60,7 @@ class ParentStudentIdsDto {
   studentIds?: string[];
 }
 
-export class CreateParentDto extends ParentStudentIdsDto {
+export class CreateParentDto extends ParentProfileOptionsDto {
   @ApiProperty({ minLength: 2, maxLength: 150 })
   @Transform(trim)
   @IsString()
@@ -71,7 +87,7 @@ export class CreateParentDto extends ParentStudentIdsDto {
   status?: EntityStatus;
 }
 
-export class UpdateParentDto extends ParentStudentIdsDto {
+export class UpdateParentDto extends ParentProfileOptionsDto {
   @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
   @IsOptional()
   @Transform(trim)

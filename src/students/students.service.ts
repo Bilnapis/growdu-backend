@@ -34,6 +34,7 @@ import {
 import { StudentParentEntity } from './entities/student-parent.entity.js';
 import { StudentEntity } from './entities/student.entity.js';
 import { StudentsRepository } from './repositories/students.repository.js';
+import { newStudentProfile } from './student-profile.js';
 import { setAdministrativeStatus } from './student-status.js';
 
 @Injectable()
@@ -114,18 +115,9 @@ export class StudentsService {
     tenantId: string,
     dto: CreateStudentDto,
   ): Promise<StudentResponseDto> {
-    const student = this.studentsRepository.create({
-      tenantId,
-      studentCode: dto.studentCode,
-      name: dto.name,
-      gender: dto.gender,
-      educationLevel: dto.educationLevel,
-      school: dto.school,
-      phoneNumber: dto.phoneNumber ?? null,
-      address: dto.address,
-      status: dto.status ?? EntityStatus.Active,
-      administrativeStatus: dto.status ?? EntityStatus.Active,
-    });
+    const student = this.studentsRepository.create(
+      newStudentProfile(tenantId, dto),
+    );
     try {
       return StudentResponseDto.fromEntity(
         await this.studentsRepository.save(student),

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { AuthSessionEntity } from '../auth/entities/auth-session.entity.js';
 import {
   createPaginationMeta,
@@ -129,8 +129,13 @@ export class UsersService {
     await this.revokeAllSessions(id);
   }
 
-  async revokeAllSessions(userId: string): Promise<void> {
-    await this.sessionsRepository
+  async revokeAllSessions(
+    userId: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const sessions =
+      manager?.getRepository(AuthSessionEntity) ?? this.sessionsRepository;
+    await sessions
       .createQueryBuilder()
       .update(AuthSessionEntity)
       .set({ revokedAt: new Date() })

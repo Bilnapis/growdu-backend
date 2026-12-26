@@ -8,6 +8,8 @@ import { UserEntity } from '../users/entities/user.entity.js';
 import { StudentParentEntity } from './entities/student-parent.entity.js';
 import { StudentEntity } from './entities/student.entity.js';
 import { StudentsRepository } from './repositories/students.repository.js';
+import { StudentImportController } from './student-import.controller.js';
+import { StudentImportService } from './student-import.service.js';
 import { StudentsController } from './students.controller.js';
 import { StudentsService } from './students.service.js';
 import { StudentRegistrationService } from './student-registration.service.js';
@@ -25,11 +27,12 @@ import { TutorStudentsService } from './tutor-students.service.js';
     SecurityModule,
     MetricsHistoryModule,
   ],
-  controllers: [StudentsController],
+  controllers: [StudentsController, StudentImportController],
   providers: [
     StudentsRepository,
     StudentsService,
     StudentRegistrationService,
+    StudentImportService,
     TutorStudentsService,
   ],
   exports: [StudentsRepository, StudentsService],

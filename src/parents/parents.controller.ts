@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -137,11 +138,15 @@ export class ParentsController {
 
   @Post()
   @ApiCreatedResponse({ type: ParentResponseDto })
+  @ApiConflictResponse({
+    description:
+      'Contact email is already used for a login, or the profile is inactive.',
+  })
   create(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateParentDto,
   ): Promise<ParentResponseDto> {
-    return this.parentsService.create(user.tenantId, dto);
+    return this.parentsService.create(user.tenantId, dto, user.role);
   }
 
   @Get(':id/students')
@@ -157,12 +162,16 @@ export class ParentsController {
 
   @Patch(':id')
   @ApiOkResponse({ type: ParentResponseDto })
+  @ApiConflictResponse({
+    description:
+      'Contact email is already used for a login, or the profile is inactive.',
+  })
   update(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateParentDto,
   ): Promise<ParentResponseDto> {
-    return this.parentsService.update(user.tenantId, id, dto);
+    return this.parentsService.update(user.tenantId, id, dto, user.role);
   }
 
   @Post(':id/account')

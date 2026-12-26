@@ -333,6 +333,20 @@ Verifikasi migration naik/turun/naik dengan database sementara:
 ```bash
 node --loader ts-node/esm scripts/verify-metric-history-migration.mjs
 ```
+## Impor siswa dari Excel
+
+Owner dan Operator dengan akses menu **Siswa** dapat mengimpor profil siswa
+di bimbel yang mereka kelola. Gunakan `GET /api/v1/students/import/template`
+untuk mengunduh template `.xlsx`. Isi sheet **Data Siswa** dengan 1–500 siswa
+dan simpan file hingga 1 MiB. Kode internal siswa dibuat otomatis saat penyimpanan.
+
+Kirim file sebagai field multipart `file` ke `POST /api/v1/students/import/preview`
+untuk mendapatkan hasil pemeriksaan dengan nomor baris Excel. Setelah diperiksa,
+kirim file yang sama ke `POST /api/v1/students/import`. Backend memvalidasi ulang
+dan menyimpan seluruh file dalam satu transaksi. Profil dianggap duplikat jika
+nama, jenis kelamin, sekolah, kelas, alamat, dan nomor HP sama di file atau di
+bimbel tujuan.
+
 ## Invoice SPP
 
 Panduan setup, aturan pembayaran, default jatuh tempo tanggal 1/tenggang 0 hari,

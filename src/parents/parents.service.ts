@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
 import {
   createPaginationMeta,
@@ -12,6 +16,8 @@ import {
 } from '../students/entities/student-parent.entity.js';
 import { StudentEntity } from '../students/entities/student.entity.js';
 import { UsersService } from '../users/users.service.js';
+import { UserRole } from '../users/entities/user.entity.js';
+import { ProfileAccountsService } from '../users/profile-accounts.service.js';
 import {
   CreateParentDto,
   LinkedParentStudentsQueryDto,
@@ -35,6 +41,7 @@ export class ParentsService {
   constructor(
     private readonly parentsRepository: ParentsRepository,
     private readonly usersService: UsersService,
+    private readonly profileAccountsService: ProfileAccountsService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -207,8 +214,10 @@ export class ParentsService {
   async create(
     tenantId: string,
     dto: CreateParentDto,
+    role: UserRole,
   ): Promise<ParentResponseDto> {
-    const { studentIds, ...profile } = dto;
+    const { studentIds, portalPassword, ...profile } = dto;
+    this.requirePortalAccountAccess(role, portalPassword);
     const parent = await this.dataSource.transaction(async (manager) => {
       const saved = await manager.save(
         manager.create(ParentEntity, {
@@ -220,6 +229,14 @@ export class ParentsService {
       );
       if (studentIds?.length)
         await this.setLinkedStudents(manager, saved, studentIds);
+      if (portalPassword !== undefined) {
+        await this.profileAccountsService.setParentPortalPassword(
+          manager,
+          saved,
+          portalPassword,
+        );
+        return manager.save(saved);
+      }
       return saved;
     });
     return ParentResponseDto.fromEntity(parent);
@@ -229,8 +246,10 @@ export class ParentsService {
     tenantId: string,
     id: string,
     dto: UpdateParentDto,
+    role: UserRole,
   ): Promise<ParentResponseDto> {
-    const { studentIds, ...profile } = dto;
+    const { studentIds, portalPassword, ...profile } = dto;
+    this.requirePortalAccountAccess(role, portalPassword);
     const saved = await this.dataSource.transaction(async (manager) => {
       const parent = await manager.findOne(ParentEntity, {
         where: { id, tenantId },
@@ -240,12 +259,34 @@ export class ParentsService {
       if (studentIds !== undefined)
         await this.setLinkedStudents(manager, parent, studentIds);
       manager.merge(ParentEntity, parent, profile);
+      if (portalPassword !== undefined) {
+        await this.profileAccountsService.setParentPortalPassword(
+          manager,
+          parent,
+          portalPassword,
+        );
+      }
+      if (
+        dto.status === EntityStatus.Inactive &&
+        parent.userId &&
+        portalPassword === undefined
+      ) {
+        await this.usersService.revokeAllSessions(parent.userId, manager);
+      }
       return manager.save(parent);
     });
-    if (dto.status === EntityStatus.Inactive && saved.userId) {
-      await this.usersService.revokeAllSessions(saved.userId);
-    }
     return ParentResponseDto.fromEntity(saved);
+  }
+
+  private requirePortalAccountAccess(
+    role: UserRole,
+    password: string | undefined,
+  ) {
+    if (password !== undefined && role !== UserRole.Owner) {
+      throw new ForbiddenException(
+        'Only owners can manage parent portal credentials',
+      );
+    }
   }
 
   private async setLinkedStudents(
