@@ -3,7 +3,9 @@
 Akun `parent` masuk ke `/parent/dashboard` setelah login. Portal menyediakan
 jadwal, invoice SPP, dan laporan perkembangan belajar seluruh anak pada bimbel
 akun tersebut. Pembuatan akun serta pengelolaan relasi anak memakai mekanisme
-pendaftaran dan pengelolaan siswa yang sudah tersedia.
+pendaftaran dan pengelolaan siswa yang sudah tersedia. Saat Owner membuat akun
+atau memperbarui kata sandi dari pengelolaan orang tua, kata sandi portal harus
+berisi 5–128 karakter.
 
 ## Akses data
 

@@ -25,11 +25,11 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js
 import { PaginatedResponse } from '../common/dto/pagination-query.dto.js';
 import { ApiPaginatedResponse } from '../common/swagger/api-paginated-response.decorator.js';
 import { ApiProtectedEndpointErrors } from '../common/swagger/api-error-responses.decorator.js';
-import { CreateProfileAccountDto } from '../users/dto/user-input.dto.js';
 import { UserResponseDto } from '../users/dto/user-response.dto.js';
 import { UserRole } from '../users/entities/user.entity.js';
 import { ProfileAccountsService } from '../users/profile-accounts.service.js';
 import {
+  CreateParentAccountDto,
   CreateParentDto,
   LinkedParentStudentsQueryDto,
   ParentsQueryDto,
@@ -180,7 +180,7 @@ export class ParentsController {
   createAccount(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: CreateProfileAccountDto,
+    @Body() dto: CreateParentAccountDto,
   ): Promise<UserResponseDto> {
     return this.profileAccountsService.createParentAccount(
       user.tenantId,

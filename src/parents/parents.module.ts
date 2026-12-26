@@ -8,6 +8,8 @@ import { ParentsController } from './parents.controller.js';
 import { ParentsService } from './parents.service.js';
 import { ParentsRepository } from './repositories/parents.repository.js';
 import { ParentAccessService } from './parent-access.service.js';
+import { ParentImportController } from './parent-import.controller.js';
+import { ParentImportService } from './parent-import.service.js';
 
 @Module({
   imports: [
@@ -18,8 +20,13 @@ import { ParentAccessService } from './parent-access.service.js';
     ]),
     UsersModule,
   ],
-  controllers: [ParentsController],
-  providers: [ParentsRepository, ParentsService, ParentAccessService],
+  controllers: [ParentImportController, ParentsController],
+  providers: [
+    ParentsRepository,
+    ParentsService,
+    ParentAccessService,
+    ParentImportService,
+  ],
   exports: [ParentsRepository, ParentsService, ParentAccessService],
 })
 export class ParentsModule {}

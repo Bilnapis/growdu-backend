@@ -15,6 +15,9 @@ import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { EntityStatus } from '../../common/enums/entity-status.enum.js';
 import { CreateStudentDto } from '../../students/dto/student-input.dto.js';
+import { CreateProfileAccountDto } from '../../users/dto/user-input.dto.js';
+
+const parentPasswordMinLength = 5;
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -24,7 +27,7 @@ const normalizeEmail = ({ value }: { value: unknown }) =>
 class ParentProfileOptionsDto {
   @ApiPropertyOptional({
     type: String,
-    minLength: 12,
+    minLength: parentPasswordMinLength,
     maxLength: 128,
     writeOnly: true,
     description:
@@ -34,7 +37,7 @@ class ParentProfileOptionsDto {
     (_dto: ParentProfileOptionsDto, value: unknown) => value !== undefined,
   )
   @IsString()
-  @MinLength(12)
+  @MinLength(parentPasswordMinLength)
   @MaxLength(128)
   portalPassword?: string;
 
@@ -58,6 +61,20 @@ class ParentProfileOptionsDto {
   @ArrayUnique()
   @IsUUID('4', { each: true })
   studentIds?: string[];
+}
+
+export class CreateParentAccountDto extends PickType(CreateProfileAccountDto, [
+  'email',
+]) {
+  @ApiProperty({
+    minLength: parentPasswordMinLength,
+    maxLength: 128,
+    writeOnly: true,
+  })
+  @IsString()
+  @MinLength(parentPasswordMinLength)
+  @MaxLength(128)
+  password: string;
 }
 
 export class CreateParentDto extends ParentProfileOptionsDto {

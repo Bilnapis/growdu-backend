@@ -1,5 +1,4 @@
 import {
-  applyDecorators,
   Controller,
   Get,
   Header,
@@ -8,18 +7,12 @@ import {
   Post,
   StreamableFile,
   UploadedFile,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiBadRequestResponse,
   ApiBearerAuth,
-  ApiBody,
   ApiConflictResponse,
-  ApiConsumes,
   ApiCreatedResponse,
   ApiOkResponse,
-  ApiPayloadTooLargeResponse,
   ApiProduces,
   ApiTags,
   ApiUnprocessableEntityResponse,
@@ -30,6 +23,11 @@ import { Roles } from '../auth/decorators/roles.decorator.js';
 import { TenantScoped } from '../auth/decorators/tenant-scoped.decorator.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { ApiProtectedEndpointErrors } from '../common/swagger/api-error-responses.decorator.js';
+import { UploadWorkbook } from '../common/xlsx/upload-workbook.decorator.js';
+import {
+  xlsxMimeType,
+  type WorkbookUpload,
+} from '../common/xlsx/workbook-upload.js';
 import { OperatorMenu } from '../operators/menu-permissions.js';
 import { UserRole } from '../users/entities/user.entity.js';
 import {
@@ -37,38 +35,8 @@ import {
   StudentImportPreviewDto,
   StudentImportResultDto,
 } from './dto/student-import.dto.js';
-import {
-  createStudentImportTemplate,
-  studentImportMaxFileSize,
-  studentImportMimeType,
-  type StudentImportUpload,
-} from './student-import-workbook.js';
+import { createStudentImportTemplate } from './student-import-workbook.js';
 import { StudentImportService } from './student-import.service.js';
-
-function StudentWorkbookUpload() {
-  return applyDecorators(
-    UseInterceptors(
-      FileInterceptor('file', {
-        limits: { fileSize: studentImportMaxFileSize + 1, files: 1, fields: 0 },
-      }),
-    ),
-    ApiConsumes('multipart/form-data'),
-    ApiBody({
-      schema: {
-        type: 'object',
-        required: ['file'],
-        properties: { file: { type: 'string', format: 'binary' } },
-      },
-    }),
-    ApiBadRequestResponse({
-      description: 'File Excel atau template tidak valid.',
-    }),
-    ApiPayloadTooLargeResponse({
-      description: 'File atau isi workbook melampaui batas ukuran.',
-    }),
-    Header('Cache-Control', 'private, no-store'),
-  );
-}
 
 @ApiTags('Students')
 @ApiBearerAuth()
@@ -82,34 +50,34 @@ export class StudentImportController {
 
   @Get('template')
   @Header('Cache-Control', 'private, no-store')
-  @ApiProduces(studentImportMimeType)
+  @ApiProduces(xlsxMimeType)
   @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })
   async downloadTemplate(): Promise<StreamableFile> {
     return new StreamableFile(await createStudentImportTemplate(), {
-      type: studentImportMimeType,
+      type: xlsxMimeType,
       disposition: 'attachment; filename="template-siswa.xlsx"',
     });
   }
 
   @Post('preview')
   @HttpCode(HttpStatus.OK)
-  @StudentWorkbookUpload()
+  @UploadWorkbook()
   @ApiOkResponse({ type: StudentImportPreviewDto })
   preview(
     @CurrentUser() user: AuthenticatedUser,
-    @UploadedFile() file: StudentImportUpload | undefined,
+    @UploadedFile() file: WorkbookUpload | undefined,
   ): Promise<StudentImportPreviewDto> {
     return this.studentImportService.preview(user.tenantId, file);
   }
 
   @Post()
-  @StudentWorkbookUpload()
+  @UploadWorkbook()
   @ApiCreatedResponse({ type: StudentImportResultDto })
   @ApiConflictResponse({ type: StudentImportErrorDto })
   @ApiUnprocessableEntityResponse({ type: StudentImportErrorDto })
   import(
     @CurrentUser() user: AuthenticatedUser,
-    @UploadedFile() file: StudentImportUpload | undefined,
+    @UploadedFile() file: WorkbookUpload | undefined,
   ): Promise<StudentImportResultDto> {
     return this.studentImportService.import(user.tenantId, file);
   }

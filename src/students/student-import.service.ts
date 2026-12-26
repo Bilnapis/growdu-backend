@@ -7,6 +7,7 @@ import {
 import { DataSource, EntityManager } from 'typeorm';
 import { ClassSessionsService } from '../class-sessions/class-sessions.service.js';
 import { EntityStatus } from '../common/enums/entity-status.enum.js';
+import type { WorkbookUpload } from '../common/xlsx/workbook-upload.js';
 import type {
   StudentImportIssueDto,
   StudentImportPreviewDto,
@@ -17,7 +18,6 @@ import { StudentEntity } from './entities/student.entity.js';
 import {
   readStudentImportWorkbook,
   type StudentImportRow,
-  type StudentImportUpload,
 } from './student-import-workbook.js';
 import { newStudentProfile } from './student-profile.js';
 
@@ -36,7 +36,7 @@ export class StudentImportService {
 
   async preview(
     tenantId: string,
-    file: StudentImportUpload | undefined,
+    file: WorkbookUpload | undefined,
   ): Promise<StudentImportPreviewDto> {
     const workbook = await readStudentImportWorkbook(file);
     const fileDuplicates = findWorkbookDuplicates(workbook.rows);
@@ -50,7 +50,7 @@ export class StudentImportService {
 
   async import(
     tenantId: string,
-    file: StudentImportUpload | undefined,
+    file: WorkbookUpload | undefined,
   ): Promise<StudentImportResultDto> {
     const workbook = await readStudentImportWorkbook(file);
     const fileDuplicates = findWorkbookDuplicates(workbook.rows);

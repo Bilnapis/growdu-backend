@@ -16,6 +16,7 @@ import { OperatorMenu } from './../src/operators/menu-permissions.js';
 import { OwnerEntity } from './../src/owners/entities/owner.entity.js';
 import { PasswordHashService } from './../src/common/security/password-hash.service.js';
 import { ParentEntity } from './../src/parents/entities/parent.entity.js';
+import { createParentImportTemplate } from '../src/parents/parent-import-workbook.js';
 import { PlatformAdminEntity } from './../src/platform-admin/entities/platform-admin.entity.js';
 import {
   ParentRelationship,
@@ -561,6 +562,209 @@ describe('AppController (e2e)', () => {
     }
   });
 
+  it('authorizes parent workbook endpoints with Siswa menu access and tenant scope', async () => {
+    const server = request(app.getHttpServer());
+    const path = '/api/v1/parents/import';
+    const owner = `Bearer ${sessions.get(UserRole.Owner)!.accessToken}`;
+    const operator = `Bearer ${sessions.get(UserRole.Operator)!.accessToken}`;
+    const operators = dataSource.getRepository(OperatorEntity);
+    const profile = await operators.findOneByOrFail({
+      tenantId: ids.tenantId,
+      name: 'Operator E2E',
+    });
+
+    await server.get(`${path}/template`).expect(401);
+    await server
+      .get(`${path}/template`)
+      .set('Authorization', owner)
+      .set('X-Tenant-Id', ids.tenantId)
+      .expect(
+        'Content-Disposition',
+        'attachment; filename="template-orang-tua.xlsx"',
+      )
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    await server
+      .get(`${path}/template`)
+      .set('Authorization', operator)
+      .expect(200);
+    await server
+      .post(path)
+      .set('Authorization', operator)
+      .set('X-Tenant-Id', ids.otherTenantId)
+      .expect(403);
+
+    try {
+      await operators.update(profile.id, {
+        menuPermissions: [OperatorMenu.Dashboard],
+      });
+      for (const token of [
+        operator,
+        ...[UserRole.Tutor, UserRole.Parent].map(
+          (role) => `Bearer ${sessions.get(role)!.accessToken}`,
+        ),
+      ]) {
+        await server
+          .get(`${path}/template`)
+          .set('Authorization', token)
+          .expect(403);
+        await server
+          .post(`${path}/preview`)
+          .set('Authorization', token)
+          .expect(403);
+        await server.post(path).set('Authorization', token).expect(403);
+      }
+    } finally {
+      await operators.update(profile.id, {
+        menuPermissions: profile.menuPermissions,
+      });
+    }
+  });
+
+  it('previews and imports only new parent profiles atomically in the selected tenant', async () => {
+    const server = request(app.getHttpServer());
+    const path = '/api/v1/parents/import';
+    const owner = `Bearer ${sessions.get(UserRole.Owner)!.accessToken}`;
+    const operator = `Bearer ${sessions.get(UserRole.Operator)!.accessToken}`;
+    const parents = dataSource.getRepository(ParentEntity);
+    const studentParents = dataSource.getRepository(StudentParentEntity);
+    const suffix = randomUUID();
+    const name = `Rina Impor ${suffix}`;
+    const email = `rina-${suffix}@example.com`;
+    const phone = '081234567890';
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(
+      Uint8Array.from(await createParentImportTemplate()).buffer,
+    );
+    const sheet = workbook.getWorksheet('Data Orang Tua')!;
+    const encode = async () => Buffer.from(await workbook.xlsx.writeBuffer());
+    sheet.getRow(3).values = [name, phone, email];
+
+    try {
+      await server
+        .post(`${path}/preview`)
+        .set('Authorization', operator)
+        .attach('file', await encode(), 'orang-tua.xlsx')
+        .expect(200)
+        .expect(({ body }) => {
+          const row = {
+            row: 3,
+            name,
+            contactEmail: email,
+            phoneNumber: phone,
+            status: EntityStatus.Active,
+          };
+          expect(body).toEqual({
+            totalCount: 1,
+            validCount: 1,
+            invalidCount: 0,
+            rows: [row],
+            sample: [row],
+            issues: [],
+          });
+        });
+      expect(await parents.countBy({ contactEmail: email })).toBe(0);
+
+      sheet.getRow(5).values = [
+        ` ${name.toUpperCase()} `,
+        phone,
+        email.toUpperCase(),
+        'Nonaktif',
+      ];
+      sheet.getRow(7).values = ['Profil belum lengkap', phone];
+      await server
+        .post(path)
+        .set('Authorization', operator)
+        .attach('file', await encode(), 'orang-tua.xlsx')
+        .expect(422)
+        .expect(({ body }) => {
+          expect(body.details).toMatchObject({
+            validCount: 0,
+            invalidCount: 3,
+          });
+          expect(body.details.issues).toMatchObject([
+            { row: 3, column: null },
+            { row: 5, column: null },
+            { row: 7, column: 'Email Kontak' },
+          ]);
+        });
+      expect(await parents.countBy({ contactEmail: email })).toBe(0);
+
+      sheet.getRow(5).values = [`${name} Kedua`, phone, email, 'Nonaktif'];
+      sheet.getRow(7).values = [];
+      const file = await encode();
+      const outcomes = await Promise.all(
+        [owner, operator].map((token) =>
+          server
+            .post(path)
+            .set('Authorization', token)
+            .set('X-Tenant-Id', ids.tenantId)
+            .attach('file', file, 'orang-tua.xlsx'),
+        ),
+      );
+      expect(outcomes.map(({ status }) => status).sort()).toEqual([201, 409]);
+      expect(outcomes.find(({ status }) => status === 201)?.body).toEqual({
+        importedCount: 2,
+      });
+      expect(outcomes.find(({ status }) => status === 409)?.body).toMatchObject(
+        {
+          details: { invalidCount: 2, issues: [{ row: 3 }, { row: 5 }] },
+        },
+      );
+
+      const imported = await parents.findBy({
+        contactEmail: email,
+        tenantId: ids.tenantId,
+      });
+      expect(imported).toHaveLength(2);
+      expect(imported).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name,
+            phoneNumber: phone,
+            status: EntityStatus.Active,
+            userId: null,
+          }),
+          expect.objectContaining({
+            name: `${name} Kedua`,
+            status: EntityStatus.Inactive,
+            userId: null,
+          }),
+        ]),
+      );
+      expect(
+        await studentParents.countBy(
+          imported.map(({ id }) => ({ parentId: id })),
+        ),
+      ).toBe(0);
+
+      await server
+        .post(path)
+        .set('Authorization', owner)
+        .set('X-Tenant-Id', ids.otherTenantId)
+        .attach('file', file, 'orang-tua.xlsx')
+        .expect(201);
+      expect(
+        await parents.countBy({
+          contactEmail: email,
+          tenantId: ids.otherTenantId,
+        }),
+      ).toBe(2);
+
+      sheet.getRow(5).values = [`${name} Ketiga`, phone, email];
+      await server
+        .post(path)
+        .set('Authorization', operator)
+        .attach('file', await encode(), 'orang-tua.xlsx')
+        .expect(409);
+      expect(
+        await parents.countBy({ contactEmail: email, tenantId: ids.tenantId }),
+      ).toBe(2);
+    } finally {
+      await parents.delete({ contactEmail: email });
+    }
+  });
+
   it('rejects non-whitelisted request properties', () => {
     return request(app.getHttpServer())
       .post('/api/v1/auth/login')
@@ -1023,8 +1227,8 @@ describe('AppController (e2e)', () => {
       phoneNumber: '+6281200000013',
       contactEmail: 'integrated-parent@example.com',
     };
-    const portalPassword = 'Parent-Portal-Initial-123';
-    const resetPassword = 'Parent-Portal-Updated-456';
+    const portalPassword = 'init5';
+    const resetPassword = 'next5';
 
     await api
       .post('/api/v1/parents')
@@ -1034,7 +1238,7 @@ describe('AppController (e2e)', () => {
     await api
       .post('/api/v1/parents')
       .set(ownerHeaders)
-      .send({ ...profile, portalPassword: 'too short' })
+      .send({ ...profile, portalPassword: 'bad4' })
       .expect(400);
     await api
       .post('/api/v1/parents')
@@ -1078,6 +1282,11 @@ describe('AppController (e2e)', () => {
     await api
       .patch(path)
       .set(ownerHeaders)
+      .send({ portalPassword: 'bad4' })
+      .expect(400);
+    await api
+      .patch(path)
+      .set(ownerHeaders)
       .send({ portalPassword: resetPassword })
       .expect(200);
     await api
@@ -1107,6 +1316,27 @@ describe('AppController (e2e)', () => {
     expect((await login(existingEmail, portalPassword)).response.status).toBe(
       200,
     );
+
+    const explicitAccountEmail = 'parent-explicit-account@example.com';
+    const explicitProfile = await api
+      .post('/api/v1/parents')
+      .set(operatorHeader)
+      .send({ ...profile, contactEmail: explicitAccountEmail })
+      .expect(201);
+    const accountPath = `/api/v1/parents/${explicitProfile.body.id as string}/account`;
+    await api
+      .post(accountPath)
+      .set(ownerHeaders)
+      .send({ email: explicitAccountEmail, password: 'bad4' })
+      .expect(400);
+    await api
+      .post(accountPath)
+      .set(ownerHeaders)
+      .send({ email: explicitAccountEmail, password: portalPassword })
+      .expect(201);
+    expect(
+      (await login(explicitAccountEmail, portalPassword)).response.status,
+    ).toBe(200);
   });
 
   it('saves multiple parent-student links atomically and preserves an existing primary parent', async () => {

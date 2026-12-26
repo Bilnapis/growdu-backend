@@ -34,6 +34,7 @@ import {
   ParentStudentResponseDto,
 } from './dto/parent-response.dto.js';
 import { ParentEntity } from './entities/parent.entity.js';
+import { newParentProfile } from './parent-profile.js';
 import { ParentsRepository } from './repositories/parents.repository.js';
 
 @Injectable()
@@ -220,12 +221,7 @@ export class ParentsService {
     this.requirePortalAccountAccess(role, portalPassword);
     const parent = await this.dataSource.transaction(async (manager) => {
       const saved = await manager.save(
-        manager.create(ParentEntity, {
-          ...profile,
-          tenantId,
-          userId: null,
-          status: profile.status ?? EntityStatus.Active,
-        }),
+        manager.create(ParentEntity, newParentProfile(tenantId, profile)),
       );
       if (studentIds?.length)
         await this.setLinkedStudents(manager, saved, studentIds);

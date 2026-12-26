@@ -1,20 +1,21 @@
-import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import ExcelJS from 'exceljs';
-import { fromBufferPromise } from 'yauzl';
 import { EntityStatus } from '../common/enums/entity-status.enum.js';
+import {
+  hasExtraColumns,
+  isBlank,
+  loadWorkbook,
+  maxWorkbookDataRows,
+  readDataRows,
+  type WorkbookUpload,
+} from '../common/xlsx/workbook-upload.js';
 import {
   StudentImportProfileDto,
   type StudentImportIssueDto,
 } from './dto/student-import.dto.js';
 import { StudentGender } from './entities/student.entity.js';
 
-export const studentImportMimeType =
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-export const studentImportMaxFileSize = 1024 * 1024;
-const maxExpandedSize = 20 * 1024 * 1024;
-const maxDataRows = 500;
 const dataSheetName = 'Data Siswa';
 
 const columns = [
@@ -41,7 +42,6 @@ const educationOptions = Array.from({ length: 12 }, (_, index) => {
   return `${stage} Kelas ${grade}`;
 });
 
-export type StudentImportUpload = { originalname: string; buffer: Buffer };
 export type StudentImportRow = {
   row: number;
   profile: StudentImportProfileDto;
@@ -78,7 +78,7 @@ export async function createStudentImportTemplate(): Promise<Buffer> {
       errorStyle: 'stop',
       error: 'Pilih salah satu nilai dari daftar.',
     };
-    for (let row = 2; row <= maxDataRows + 1; row++) {
+    for (let row = 2; row <= maxWorkbookDataRows + 1; row++) {
       data.getCell(`${column}${row}`).dataValidation = validation;
     }
   }
@@ -119,126 +119,22 @@ export async function createStudentImportTemplate(): Promise<Buffer> {
 }
 
 export async function readStudentImportWorkbook(
-  file: StudentImportUpload | undefined,
+  file: WorkbookUpload | undefined,
 ) {
-  if (!file?.buffer.length || !/\.xlsx$/i.test(file.originalname)) {
-    throw new BadRequestException('Pilih file Excel dengan format .xlsx.');
-  }
-  if (file.buffer.length > studentImportMaxFileSize) {
-    throw new PayloadTooLargeException('Ukuran file maksimal 1 MB.');
-  }
+  const workbook = await loadWorkbook(file);
 
-  const workbook = new ExcelJS.Workbook();
-  try {
-    await checkArchive(file.buffer);
-    await workbook.xlsx.load(Uint8Array.from(file.buffer).buffer, {
-      ignoreNodes: [
-        'dataValidations',
-        'mergeCells',
-        'drawing',
-        'picture',
-        'conditionalFormatting',
-      ],
-    });
-  } catch (error: unknown) {
-    if (error instanceof PayloadTooLargeException) throw error;
-    throw new BadRequestException(
-      'File Excel tidak dapat dibaca. Gunakan template yang tersedia.',
-    );
-  }
-
-  const sheet = workbook.getWorksheet(dataSheetName);
-  if (!sheet)
-    throw new BadRequestException('Sheet Data Siswa tidak ditemukan.');
-  const header = sheet.getRow(1);
-  if (
-    columns.some(
-      ({ label }, index) => header.getCell(index + 1).value !== label,
-    ) ||
-    hasExtraColumns(header)
-  ) {
-    throw new BadRequestException(
-      'Judul dan urutan kolom harus sesuai dengan template.',
-    );
-  }
-
-  const dataRows: ExcelJS.Row[] = [];
-  sheet.eachRow((row) => {
-    if (row.number === 1) return;
-    let hasValue = false;
-    row.eachCell((cell) => {
-      if (!isBlank(cell.value)) hasValue = true;
-    });
-    if (hasValue) dataRows.push(row);
-    if (dataRows.length > maxDataRows) {
-      throw new BadRequestException(
-        'File hanya boleh berisi maksimal 500 siswa.',
-      );
-    }
-  });
-  if (!dataRows.length)
-    throw new BadRequestException('Isi minimal satu baris siswa.');
-
+  const dataRows = readDataRows(
+    workbook,
+    dataSheetName,
+    columns.map(({ label }) => label),
+    'siswa',
+  );
   const parsed = await Promise.all(dataRows.map(readRow));
   return {
     totalCount: dataRows.length,
     rows: parsed.flatMap(({ row }) => (row ? [row] : [])),
     issues: parsed.flatMap(({ issues }) => issues),
   };
-}
-
-async function checkArchive(buffer: Buffer): Promise<void> {
-  const zip = await fromBufferPromise(buffer, { strictFileNames: true });
-  const names = new Set<string>();
-  let expandedSize = 0;
-  const manifest: Buffer[] = [];
-  try {
-    if (zip.entryCount > 128)
-      throw new PayloadTooLargeException('Struktur file Excel terlalu besar.');
-    for await (const entry of zip.eachEntry()) {
-      const name = entry.fileName.toLowerCase();
-      if (
-        names.has(name) ||
-        name.includes('vbaproject') ||
-        name.startsWith('xl/externallinks/')
-      ) {
-        throw new Error('Unsupported workbook entry');
-      }
-      names.add(name);
-      expandedSize += entry.uncompressedSize;
-      if (expandedSize > maxExpandedSize) {
-        throw new PayloadTooLargeException('Isi file Excel terlalu besar.');
-      }
-      const stream = await zip.openReadStreamPromise(entry);
-      for await (const chunk of stream) {
-        if (name === '[content_types].xml' && Buffer.isBuffer(chunk))
-          manifest.push(chunk);
-      }
-    }
-  } finally {
-    zip.close();
-  }
-  if (
-    !names.has('xl/workbook.xml') ||
-    !names.has('_rels/.rels') ||
-    !Buffer.concat(manifest)
-      .toString('utf8')
-      .includes(`${studentImportMimeType}.main+xml`)
-  ) {
-    throw new Error('Missing XLSX workbook metadata');
-  }
-}
-
-function hasExtraColumns(row: ExcelJS.Row): boolean {
-  let extra = false;
-  row.eachCell((cell, column) => {
-    if (column > columns.length && !isBlank(cell.value)) extra = true;
-  });
-  return extra;
-}
-
-function isBlank(value: ExcelJS.CellValue): boolean {
-  return value == null || (typeof value === 'string' && value.trim() === '');
 }
 
 function getOption<T>(options: Map<string, T>, text: string | undefined) {
@@ -274,7 +170,7 @@ async function readRow(row: ExcelJS.Row): Promise<{
       addIssue(label, 'Kolom ini wajib diisi.');
     }
   }
-  if (hasExtraColumns(row))
+  if (hasExtraColumns(row, columns.length))
     addIssue(null, 'Hapus isian di luar kolom template.');
 
   const gender = getOption(genderOptions, values.get('gender'));

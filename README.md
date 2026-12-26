@@ -347,6 +347,21 @@ dan menyimpan seluruh file dalam satu transaksi. Profil dianggap duplikat jika
 nama, jenis kelamin, sekolah, kelas, alamat, dan nomor HP sama di file atau di
 bimbel tujuan.
 
+## Impor orang tua dari Excel
+
+Owner dan Operator dengan akses menu **Siswa** dapat mengunduh
+`template-orang-tua.xlsx` dari `GET /api/v1/parents/import/template`.
+Isi 1–500 profil pada sheet **Data Orang Tua** dengan Nama Lengkap, Nomor HP
+sebagai teks, dan Email Kontak. Status kosong berarti Aktif. Batas file 1 MiB.
+
+Kirim file sebagai field multipart `file` ke `POST /api/v1/parents/import/preview`
+untuk memeriksa data sebelum menyimpan. Kirim file yang sama ke
+`POST /api/v1/parents/import` untuk menyimpan seluruh baris dalam satu transaksi.
+Respons pemeriksaan mencantumkan nomor baris dan kolom Excel yang perlu
+diperbaiki. Profil dengan nama, nomor HP, dan email kontak yang sama dianggap
+duplikat dalam file atau di bimbel tujuan. Kelola hubungan dengan siswa dan akun
+portal dari formulir orang tua.
+
 ## Invoice SPP
 
 Panduan setup, aturan pembayaran, default jatuh tempo tanggal 1/tenggang 0 hari,

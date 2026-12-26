@@ -1,10 +1,10 @@
+import { xlsxMaxFileSize } from '../common/xlsx/workbook-upload.js';
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { EntityStatus } from '../common/enums/entity-status.enum.js';
 import {
   createStudentImportTemplate,
   readStudentImportWorkbook,
-  studentImportMaxFileSize,
 } from './student-import-workbook.js';
 
 const profile = [
@@ -116,7 +116,7 @@ describe('student import workbook', () => {
     await expect(
       readStudentImportWorkbook({
         originalname: 'siswa.xlsx',
-        buffer: Buffer.alloc(studentImportMaxFileSize + 1),
+        buffer: Buffer.alloc(xlsxMaxFileSize + 1),
       }),
     ).rejects.toBeInstanceOf(PayloadTooLargeException);
   });
