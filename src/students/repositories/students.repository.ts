@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { EntityStatus } from '../../common/enums/entity-status.enum.js';
+import { latestStudyGroupConfigurationId } from '../../study-groups/repositories/latest-study-group-configuration.js';
 import { StudentsQueryDto } from '../dto/student-input.dto.js';
+import type { StudentStudyGroupResponseDto } from '../dto/student-response.dto.js';
 import { StudentParentEntity } from '../entities/student-parent.entity.js';
 import { StudentEntity } from '../entities/student.entity.js';
 
@@ -31,6 +34,34 @@ export class StudentsRepository {
 
   findById(id: string, tenantId: string): Promise<StudentEntity | null> {
     return this.repository.findOne({ where: { id, tenantId } });
+  }
+
+  findActiveStudyGroups(
+    tenantId: string,
+    studentId: string,
+  ): Promise<StudentStudyGroupResponseDto[]> {
+    return this.repository.manager
+      .createQueryBuilder()
+      .select('study_group.id', 'id')
+      .addSelect('study_group.name', 'name')
+      .from('study_group_students', 'membership')
+      .innerJoin(
+        'study_groups',
+        'study_group',
+        'study_group.id = membership.study_group_id AND study_group.tenant_id = membership.tenant_id',
+      )
+      .where(
+        'membership.tenant_id = :tenantId AND membership.student_id = :studentId',
+        { tenantId, studentId },
+      )
+      .andWhere('study_group.status = :status', { status: EntityStatus.Active })
+      .andWhere(
+        `membership.configuration_id = ${latestStudyGroupConfigurationId('study_group')}`,
+      )
+      .distinct(true)
+      .orderBy('study_group.name', 'ASC')
+      .addOrderBy('study_group.id', 'ASC')
+      .getRawMany<StudentStudyGroupResponseDto>();
   }
 
   async findPage(

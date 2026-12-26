@@ -1,22 +1,29 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import {
   createPaginationMeta,
   PaginatedResponse,
 } from '../common/dto/pagination-query.dto.js';
 import { EntityStatus } from '../common/enums/entity-status.enum.js';
 import { StudentResponseDto } from '../students/dto/student-response.dto.js';
-import { StudentParentEntity } from '../students/entities/student-parent.entity.js';
+import {
+  ParentRelationship,
+  StudentParentEntity,
+} from '../students/entities/student-parent.entity.js';
 import { StudentEntity } from '../students/entities/student.entity.js';
 import { UsersService } from '../users/users.service.js';
 import {
   CreateParentDto,
+  LinkedParentStudentsQueryDto,
   ParentsQueryDto,
   UpdateMyChildDto,
   UpdateMyParentProfileDto,
   UpdateParentDto,
 } from './dto/parent-input.dto.js';
 import {
+  LinkedParentStudentResponseDto,
+  ParentChildSummaryDto,
+  ParentWithStudentsResponseDto,
   ParentResponseDto,
   ParentStudentResponseDto,
 } from './dto/parent-response.dto.js';
@@ -34,19 +41,73 @@ export class ParentsService {
   async findAll(
     tenantId: string,
     query: ParentsQueryDto,
-  ): Promise<PaginatedResponse<ParentResponseDto>> {
+  ): Promise<PaginatedResponse<ParentWithStudentsResponseDto>> {
     const [parents, total] = await this.parentsRepository.findPage(
       tenantId,
       query,
     );
+    const linkedStudents = await this.parentsRepository.findLinkedStudentNames(
+      tenantId,
+      parents.map(({ id }) => id),
+    );
+    const studentsByParent = new Map<string, ParentChildSummaryDto[]>();
+    for (const { parentId, id, name } of linkedStudents) {
+      const students = studentsByParent.get(parentId) ?? [];
+      students.push({ id, name });
+      studentsByParent.set(parentId, students);
+    }
     return {
-      data: parents.map(ParentResponseDto.fromEntity),
+      data: parents.map((parent) => ({
+        ...ParentResponseDto.fromEntity(parent),
+        students: studentsByParent.get(parent.id) ?? [],
+      })),
       meta: createPaginationMeta(query.page, query.limit, total),
     };
   }
 
-  async findOne(tenantId: string, id: string): Promise<ParentResponseDto> {
-    return ParentResponseDto.fromEntity(await this.findEntity(tenantId, id));
+  async findOne(
+    tenantId: string,
+    id: string,
+  ): Promise<ParentWithStudentsResponseDto> {
+    const parent = await this.findEntity(tenantId, id);
+    const students = await this.parentsRepository.findLinkedStudentNames(
+      tenantId,
+      [id],
+    );
+    return {
+      ...ParentResponseDto.fromEntity(parent),
+      students: students.map(({ id: studentId, name }) => ({
+        id: studentId,
+        name,
+      })),
+    };
+  }
+
+  async findLinkedStudents(
+    tenantId: string,
+    parentId: string,
+    query: LinkedParentStudentsQueryDto,
+  ): Promise<PaginatedResponse<LinkedParentStudentResponseDto>> {
+    await this.findEntity(tenantId, parentId);
+    const [relations, total] = await this.parentsRepository.findLinkedStudents(
+      tenantId,
+      parentId,
+      query,
+    );
+    return {
+      data: relations.map(
+        ({ student, relationship, isPrimary, accessStatus }) => ({
+          id: student.id,
+          studentCode: student.studentCode,
+          name: student.name,
+          status: student.status,
+          relationship,
+          isPrimary,
+          accessStatus,
+        }),
+      ),
+      meta: createPaginationMeta(query.page, query.limit, total),
+    };
   }
 
   async findMe(tenantId: string, userId: string): Promise<ParentResponseDto> {
@@ -147,17 +208,21 @@ export class ParentsService {
     tenantId: string,
     dto: CreateParentDto,
   ): Promise<ParentResponseDto> {
-    const parent = this.parentsRepository.create({
-      tenantId,
-      userId: null,
-      name: dto.name,
-      phoneNumber: dto.phoneNumber,
-      contactEmail: dto.contactEmail,
-      status: dto.status ?? EntityStatus.Active,
+    const { studentIds, ...profile } = dto;
+    const parent = await this.dataSource.transaction(async (manager) => {
+      const saved = await manager.save(
+        manager.create(ParentEntity, {
+          ...profile,
+          tenantId,
+          userId: null,
+          status: profile.status ?? EntityStatus.Active,
+        }),
+      );
+      if (studentIds?.length)
+        await this.setLinkedStudents(manager, saved, studentIds);
+      return saved;
     });
-    return ParentResponseDto.fromEntity(
-      await this.parentsRepository.save(parent),
-    );
+    return ParentResponseDto.fromEntity(parent);
   }
 
   async update(
@@ -165,17 +230,86 @@ export class ParentsService {
     id: string,
     dto: UpdateParentDto,
   ): Promise<ParentResponseDto> {
-    const parent = await this.findEntity(tenantId, id);
-    if (dto.name !== undefined) parent.name = dto.name;
-    if (dto.phoneNumber !== undefined) parent.phoneNumber = dto.phoneNumber;
-    if (dto.contactEmail !== undefined) parent.contactEmail = dto.contactEmail;
-    if (dto.status !== undefined) parent.status = dto.status;
-
-    const saved = await this.parentsRepository.save(parent);
+    const { studentIds, ...profile } = dto;
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const parent = await manager.findOne(ParentEntity, {
+        where: { id, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!parent) throw new NotFoundException('Parent not found');
+      if (studentIds !== undefined)
+        await this.setLinkedStudents(manager, parent, studentIds);
+      manager.merge(ParentEntity, parent, profile);
+      return manager.save(parent);
+    });
     if (dto.status === EntityStatus.Inactive && saved.userId) {
       await this.usersService.revokeAllSessions(saved.userId);
     }
     return ParentResponseDto.fromEntity(saved);
+  }
+
+  private async setLinkedStudents(
+    manager: EntityManager,
+    parent: ParentEntity,
+    studentIds: string[],
+  ): Promise<void> {
+    const scope = { tenantId: parent.tenantId, parentId: parent.id };
+    const relations = manager.getRepository(StudentParentEntity);
+    const existing = await relations.find({
+      where: scope,
+      select: { studentId: true },
+    });
+    const existingIds = new Set(existing.map(({ studentId }) => studentId));
+    const selectedIds = new Set(studentIds);
+    const removedIds = [...existingIds].filter((id) => !selectedIds.has(id));
+    const addedIds = studentIds.filter((id) => !existingIds.has(id));
+    const changedIds = [...removedIds, ...addedIds];
+    if (changedIds.length === 0) return;
+
+    const students = await manager
+      .getRepository(StudentEntity)
+      .createQueryBuilder('student')
+      .select('student.id')
+      .where({ tenantId: scope.tenantId, id: In(changedIds) })
+      .orderBy('student.id', 'ASC')
+      .setLock('pessimistic_write')
+      .getMany();
+    const validIds = new Set(students.map(({ id }) => id));
+    if (addedIds.some((id) => !validIds.has(id))) {
+      throw new NotFoundException('Selected student not found');
+    }
+
+    if (removedIds.length)
+      await relations.delete({ ...scope, studentId: In(removedIds) });
+    if (addedIds.length === 0) return;
+
+    const links = await relations
+      .createQueryBuilder('relation')
+      .select('relation.studentId', 'studentId')
+      .addSelect('relation.parentId', 'parentId')
+      .where({ tenantId: scope.tenantId, studentId: In(addedIds) })
+      .andWhere(
+        '(relation.parentId = :parentId OR relation.isPrimary = true)',
+        { parentId: parent.id },
+      )
+      .setLock('pessimistic_write')
+      .getRawMany<{ studentId: string; parentId: string }>();
+    const alreadyLinked = new Set(
+      links
+        .filter(({ parentId }) => parentId === parent.id)
+        .map(({ studentId }) => studentId),
+    );
+    const withPrimary = new Set(links.map(({ studentId }) => studentId));
+    const newLinks = addedIds
+      .filter((id) => !alreadyLinked.has(id))
+      .map((studentId) => ({
+        ...scope,
+        studentId,
+        relationship: ParentRelationship.Guardian,
+        isPrimary: !withPrimary.has(studentId),
+        accessStatus: EntityStatus.Active,
+      }));
+    if (newLinks.length) await relations.insert(newLinks);
   }
 
   private async findEntity(

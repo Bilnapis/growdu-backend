@@ -8,3 +8,11 @@ export class StudentRegistrationResponseDto {
   @ApiProperty({ format: 'uuid' })
   parentId: string;
 }
+
+export class UpdatedStudentRegistrationResponseDto {
+  @ApiProperty({ type: StudentResponseDto })
+  student: StudentResponseDto;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  parentId: string | null;
+}

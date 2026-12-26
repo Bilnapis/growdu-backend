@@ -60,3 +60,39 @@ export class ParentStudentResponseDto {
   @ApiProperty({ enum: EntityStatus })
   accessStatus: EntityStatus;
 }
+
+export class ParentChildSummaryDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  name: string;
+}
+
+export class ParentWithStudentsResponseDto extends ParentResponseDto {
+  @ApiProperty({ type: [ParentChildSummaryDto] })
+  students: ParentChildSummaryDto[];
+}
+
+export class LinkedParentStudentResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  studentCode: string;
+
+  @ApiProperty()
+  name: string;
+
+  @ApiProperty({ enum: EntityStatus })
+  status: EntityStatus;
+
+  @ApiProperty({ enum: ParentRelationship })
+  relationship: ParentRelationship;
+
+  @ApiProperty()
+  isPrimary: boolean;
+
+  @ApiProperty({ enum: EntityStatus })
+  accessStatus: EntityStatus;
+}

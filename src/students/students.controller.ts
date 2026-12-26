@@ -15,6 +15,7 @@ import {
   ApiBearerAuth,
   ApiCreatedResponse,
   ApiNoContentResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -53,13 +54,17 @@ import {
   StudentListItemResponseDto,
   StudentParentResponseDto,
   StudentResponseDto,
+  StudentStudyGroupResponseDto,
   StudentsSummaryResponseDto,
 } from './dto/student-response.dto.js';
 import {
   CreateStudentRegistrationDto,
   UpdateStudentRegistrationDto,
 } from './dto/student-registration-input.dto.js';
-import { StudentRegistrationResponseDto } from './dto/student-registration-response.dto.js';
+import {
+  StudentRegistrationResponseDto,
+  UpdatedStudentRegistrationResponseDto,
+} from './dto/student-registration-response.dto.js';
 import { StudentRegistrationService } from './student-registration.service.js';
 import { StudentsService } from './students.service.js';
 
@@ -153,12 +158,12 @@ export class StudentsController {
 
   @Patch(':id/registration')
   @Roles(UserRole.Owner)
-  @ApiOkResponse({ type: StudentRegistrationResponseDto })
+  @ApiOkResponse({ type: UpdatedStudentRegistrationResponseDto })
   updateRegistration(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateStudentRegistrationDto,
-  ): Promise<StudentRegistrationResponseDto> {
+  ): Promise<UpdatedStudentRegistrationResponseDto> {
     return this.studentRegistrationService.update(user.tenantId, id, dto);
   }
 
@@ -170,6 +175,16 @@ export class StudentsController {
     @Body() dto: UpdateStudentDto,
   ): Promise<StudentResponseDto> {
     return this.studentsService.update(user.tenantId, id, dto);
+  }
+
+  @Get(':id/study-groups')
+  @ApiOkResponse({ type: [StudentStudyGroupResponseDto] })
+  @ApiNotFoundResponse({ description: 'Student is unavailable.' })
+  findActiveStudyGroups(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<StudentStudyGroupResponseDto[]> {
+    return this.studentsService.findActiveStudyGroups(user.tenantId, id);
   }
 
   @Get(':id/parents')

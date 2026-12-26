@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { ConfigurationsService } from '../class-sessions/configurations.service.js';
 import { ClassSessionsService } from '../class-sessions/class-sessions.service.js';
 import { isDuplicateEntryError } from '../common/database/database-error.util.js';
@@ -15,9 +16,13 @@ import { UserEntity, UserRole } from '../users/entities/user.entity.js';
 import {
   CreateStudentRegistrationDto,
   StudentParentSource,
+  UpdateRegisteredParentDto,
   UpdateStudentRegistrationDto,
 } from './dto/student-registration-input.dto.js';
-import { StudentRegistrationResponseDto } from './dto/student-registration-response.dto.js';
+import {
+  StudentRegistrationResponseDto,
+  UpdatedStudentRegistrationResponseDto,
+} from './dto/student-registration-response.dto.js';
 import { StudentResponseDto } from './dto/student-response.dto.js';
 import {
   ParentRelationship,
@@ -91,6 +96,7 @@ export class StudentRegistrationService {
               tenantId,
               status: EntityStatus.Active,
             },
+            lock: { mode: 'pessimistic_write' },
           });
           if (!existingParent) {
             throw new NotFoundException('Active parent not found');
@@ -151,9 +157,31 @@ export class StudentRegistrationService {
     tenantId: string,
     studentId: string,
     dto: UpdateStudentRegistrationDto,
-  ): Promise<StudentRegistrationResponseDto> {
+  ): Promise<UpdatedStudentRegistrationResponseDto> {
+    const {
+      parent: parentInput,
+      parentId,
+      status,
+      monthlyFee,
+      ...identity
+    } = dto;
+    if (parentInput && parentId) {
+      throw new BadRequestException('Provide either parent or parentId');
+    }
+
     try {
       return await this.dataSource.transaction(async (manager) => {
+        // Parent portal writes also lock the selected parent before the student.
+        const selectedParent = parentId
+          ? await manager.findOne(ParentEntity, {
+              where: { id: parentId, tenantId, status: EntityStatus.Active },
+              lock: { mode: 'pessimistic_write' },
+            })
+          : null;
+        if (parentId && !selectedParent) {
+          throw new NotFoundException('Active parent not found');
+        }
+
         const student = await manager.findOne(StudentEntity, {
           where: { id: studentId, tenantId },
           lock: { mode: 'pessimistic_write' },
@@ -164,53 +192,103 @@ export class StudentRegistrationService {
           where: { studentId, tenantId, isPrimary: true },
           lock: { mode: 'pessimistic_write' },
         });
-        if (!relation) {
-          throw new NotFoundException('Primary parent not found');
-        }
-
-        const parent = await manager.findOne(ParentEntity, {
-          where: { id: relation.parentId, tenantId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!parent) throw new NotFoundException('Parent not found');
-
-        const { parent: parentInput, ...studentInput } = dto;
-        const { status, monthlyFee, ...identity } = studentInput;
         Object.assign(student, identity);
         if (status !== undefined) setAdministrativeStatus(student, status);
         if (monthlyFee !== undefined) setStudentMonthlyFee(student, monthlyFee);
-        parent.name = parentInput.name;
-        parent.phoneNumber = parentInput.phoneNumber;
-        parent.contactEmail = parentInput.email;
-
-        if (parent.userId) {
-          const conflictingUser = await manager.findOne(UserEntity, {
-            where: { email: parentInput.email },
-          });
-          if (conflictingUser && conflictingUser.id !== parent.userId) {
-            throw new ConflictException('Email is already registered');
+        if (parentInput) {
+          if (!relation) {
+            throw new NotFoundException('Primary parent not found');
           }
-          const user = await manager.findOne(UserEntity, {
-            where: { id: parent.userId, tenantId },
-            lock: { mode: 'pessimistic_write' },
-          });
-          if (!user) throw new NotFoundException('Parent account not found');
-          user.email = parentInput.email;
-          await manager.save(user);
+          await this.updateParentProfile(manager, relation, parentInput);
+        }
+        if (selectedParent && selectedParent.id !== relation?.parentId) {
+          await this.replacePrimaryParent(
+            manager,
+            student,
+            relation,
+            selectedParent,
+          );
         }
 
         const savedStudent = await manager.save(student);
-        const savedParent = await manager.save(parent);
         return {
           student: StudentResponseDto.fromEntity(savedStudent),
-          parentId: savedParent.id,
+          parentId: selectedParent?.id ?? relation?.parentId ?? null,
         };
       });
     } catch (error: unknown) {
       if (isDuplicateEntryError(error)) {
-        throw new ConflictException('Email is already registered');
+        throw new ConflictException(
+          parentId
+            ? 'Parent is already linked to this student'
+            : 'Email is already registered',
+        );
       }
       throw error;
     }
+  }
+
+  private async updateParentProfile(
+    manager: EntityManager,
+    relation: StudentParentEntity,
+    input: UpdateRegisteredParentDto,
+  ): Promise<void> {
+    const { tenantId, parentId } = relation;
+    const parent = await manager.findOne(ParentEntity, {
+      where: { id: parentId, tenantId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!parent) throw new NotFoundException('Parent not found');
+
+    parent.name = input.name;
+    parent.phoneNumber = input.phoneNumber;
+    parent.contactEmail = input.email;
+    if (parent.userId) {
+      const conflictingUser = await manager.findOne(UserEntity, {
+        where: { email: input.email },
+      });
+      if (conflictingUser && conflictingUser.id !== parent.userId) {
+        throw new ConflictException('Email is already registered');
+      }
+      const user = await manager.findOne(UserEntity, {
+        where: { id: parent.userId, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!user) throw new NotFoundException('Parent account not found');
+      user.email = input.email;
+      await manager.save(user);
+    }
+    await manager.save(parent);
+  }
+
+  private async replacePrimaryParent(
+    manager: EntityManager,
+    student: StudentEntity,
+    previous: StudentParentEntity | null,
+    parent: ParentEntity,
+  ): Promise<void> {
+    const where = {
+      tenantId: student.tenantId,
+      studentId: student.id,
+      parentId: parent.id,
+    };
+    const selected =
+      (await manager.findOne(StudentParentEntity, {
+        where,
+        lock: { mode: 'pessimistic_write' },
+      })) ??
+      manager.create(StudentParentEntity, {
+        ...where,
+        relationship: ParentRelationship.Guardian,
+      });
+
+    if (previous) {
+      previous.isPrimary = false;
+      previous.accessStatus = EntityStatus.Inactive;
+      await manager.save(previous);
+    }
+    selected.isPrimary = true;
+    selected.accessStatus = EntityStatus.Active;
+    await manager.save(selected);
   }
 }

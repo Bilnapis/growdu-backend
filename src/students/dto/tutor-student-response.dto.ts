@@ -1,13 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { StudentGender } from '../entities/student.entity.js';
-
-export class TutorStudentGroupResponseDto {
-  @ApiProperty({ format: 'uuid' })
-  id: string;
-
-  @ApiProperty()
-  name: string;
-}
+import { StudentStudyGroupResponseDto } from './student-response.dto.js';
 
 export class TutorStudentResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -22,8 +15,8 @@ export class TutorStudentResponseDto {
   @ApiProperty()
   educationLevel: string;
 
-  @ApiProperty({ type: [TutorStudentGroupResponseDto] })
-  studyGroups: TutorStudentGroupResponseDto[];
+  @ApiProperty({ type: [StudentStudyGroupResponseDto] })
+  studyGroups: StudentStudyGroupResponseDto[];
 }
 
 export class TutorStudentDetailResponseDto extends TutorStudentResponseDto {

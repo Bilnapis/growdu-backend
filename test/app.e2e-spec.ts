@@ -617,6 +617,352 @@ describe('AppController (e2e)', () => {
       .expect(204);
   });
 
+  it('replaces a primary parent without duplicating an existing link and revokes only the old access', async () => {
+    const owner = sessions.get(UserRole.Owner)!;
+    const operator = sessions.get(UserRole.Operator)!;
+    const previousParent = sessions.get(UserRole.Parent)!;
+    const api = request(app.getHttpServer());
+    const ownerHeaders = {
+      Authorization: `Bearer ${owner.accessToken}`,
+      'X-Tenant-Id': ids.tenantId,
+    };
+    const replacement = await api
+      .post('/api/v1/parents')
+      .set('Authorization', `Bearer ${operator.accessToken}`)
+      .send({
+        name: 'Replacement Parent',
+        phoneNumber: '081200000010',
+        contactEmail: 'replacement-parent@example.com',
+      })
+      .expect(201);
+    const replacementId = replacement.body.id as string;
+    const findReplacement = () =>
+      api
+        .get('/api/v1/parents')
+        .set('Authorization', `Bearer ${operator.accessToken}`)
+        .query({ search: 'replacement-parent@example.com', limit: 1 });
+    await findReplacement()
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.data).toMatchObject([{ id: replacementId, students: [] }]),
+      );
+    const registration = await api
+      .post('/api/v1/students/registrations')
+      .set(ownerHeaders)
+      .send({
+        name: 'Student With Replacement Parent',
+        gender: StudentGender.Female,
+        educationLevel: 'SMP',
+        school: 'SMP GrowDu',
+        address: 'Jakarta',
+        parentSource: 'existing',
+        parentId: ids.parentId,
+      })
+      .expect(201);
+    const studentId = registration.body.student.id as string;
+    await api
+      .get(`/api/v1/parents/me/students/${studentId}`)
+      .set('Authorization', `Bearer ${previousParent.accessToken}`)
+      .expect(200);
+    await api
+      .post(`/api/v1/students/${studentId}/parents`)
+      .set(ownerHeaders)
+      .send({
+        parentId: replacementId,
+        relationship: ParentRelationship.Mother,
+        accessStatus: EntityStatus.Inactive,
+      })
+      .expect(201);
+
+    await api
+      .patch(`/api/v1/students/${studentId}/registration`)
+      .set(ownerHeaders)
+      .send({ name: 'Updated Student', parentId: replacementId })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          parentId: replacementId,
+          student: { name: 'Updated Student' },
+        }),
+      );
+
+    await api
+      .get(`/api/v1/students/${studentId}/parents`)
+      .set(ownerHeaders)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toHaveLength(2);
+        expect(body).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              parentId: ids.parentId,
+              isPrimary: false,
+              accessStatus: EntityStatus.Inactive,
+            }),
+            expect.objectContaining({
+              parentId: replacementId,
+              relationship: ParentRelationship.Mother,
+              isPrimary: true,
+              accessStatus: EntityStatus.Active,
+            }),
+          ]),
+        );
+      });
+    await api
+      .get(`/api/v1/parents/me/students/${studentId}`)
+      .set('Authorization', `Bearer ${previousParent.accessToken}`)
+      .expect(404);
+    await api
+      .get(`/api/v1/parents/${replacementId}/students?limit=1`)
+      .set('Authorization', `Bearer ${operator.accessToken}`)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          data: [
+            {
+              id: studentId,
+              name: 'Updated Student',
+              isPrimary: true,
+              accessStatus: EntityStatus.Active,
+            },
+          ],
+          meta: { page: 1, limit: 1, total: 1, totalPages: 1 },
+        }),
+      );
+    await api
+      .get(`/api/v1/parents/${replacementId}/students`)
+      .set('Authorization', `Bearer ${previousParent.accessToken}`)
+      .expect(403);
+
+    const secondStudent = await api
+      .post('/api/v1/students/registrations')
+      .set(ownerHeaders)
+      .send({
+        name: 'Another Linked Student',
+        gender: StudentGender.Female,
+        educationLevel: 'SMP',
+        school: 'SMP GrowDu',
+        address: 'Jakarta',
+        parentSource: 'existing',
+        parentId: replacementId,
+      })
+      .expect(201);
+    await findReplacement()
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.meta.total).toBe(1);
+        expect(body.data).toMatchObject([
+          {
+            id: replacementId,
+            students: [
+              {
+                id: secondStudent.body.student.id,
+                name: 'Another Linked Student',
+              },
+              { id: studentId, name: 'Updated Student' },
+            ],
+          },
+        ]);
+      });
+  });
+
+  it('saves multiple parent-student links atomically and preserves an existing primary parent', async () => {
+    const operator = sessions.get(UserRole.Operator)!;
+    const api = request(app.getHttpServer());
+    const headers = { Authorization: `Bearer ${operator.accessToken}` };
+    const createStudent = async (label: string) => {
+      const response = await api
+        .post('/api/v1/students')
+        .set(headers)
+        .send({
+          studentCode: `PARENT-MULTI-${label}`,
+          name: `Parent Multi ${label}`,
+          gender: StudentGender.Female,
+          educationLevel: 'SMP',
+          school: 'SMP GrowDu',
+          address: 'Jakarta',
+        })
+        .expect(201);
+      return response.body.id as string;
+    };
+    const [first, second, third] = await Promise.all(
+      ['A', 'B', 'C'].map(createStudent),
+    );
+    await api
+      .post(`/api/v1/students/${second}/parents`)
+      .set(headers)
+      .send({
+        parentId: ids.parentId,
+        relationship: ParentRelationship.Mother,
+        isPrimary: true,
+      })
+      .expect(201);
+
+    const profile = {
+      name: 'Multi Children Parent',
+      phoneNumber: '081200000013',
+      contactEmail: 'multi-children-parent@example.com',
+    };
+    await api
+      .post('/api/v1/parents')
+      .set(headers)
+      .send({ ...profile, studentIds: [third, ids.otherTenantStudentId] })
+      .expect(404);
+    const { body: parent } = await api
+      .post('/api/v1/parents')
+      .set(headers)
+      .send({ ...profile, studentIds: [second, first] })
+      .expect(201);
+    const path = `/api/v1/parents/${parent.id as string}`;
+
+    await api
+      .get('/api/v1/parents')
+      .set(headers)
+      .query({ search: profile.contactEmail })
+      .expect(200)
+      .expect(({ body }) => expect(body.meta.total).toBe(1));
+    const assertSelection = (expected: string[]) =>
+      api
+        .get(path)
+        .set(headers)
+        .expect(200)
+        .expect(({ body }) =>
+          expect(
+            body.students.map((student: { id: string }) => student.id),
+          ).toEqual(expected),
+        );
+    await assertSelection([first, second]);
+    await api
+      .get(path + '/students')
+      .set(headers)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.data).toMatchObject([
+          { id: first, isPrimary: true, accessStatus: EntityStatus.Active },
+          { id: second, isPrimary: false, accessStatus: EntityStatus.Active },
+        ]),
+      );
+    await api
+      .patch(path)
+      .set(headers)
+      .send({ name: 'Invalid update', studentIds: [ids.otherTenantStudentId] })
+      .expect(404);
+    await assertSelection([first, second]);
+    await api
+      .get(path)
+      .set(headers)
+      .expect(200)
+      .expect(({ body }) => expect(body.name).toBe(profile.name));
+    await api
+      .patch(path)
+      .set(headers)
+      .send({ name: 'Updated Multi Children Parent' })
+      .expect(200);
+    await assertSelection([first, second]);
+    await api
+      .patch(path)
+      .set(headers)
+      .send({ studentIds: [second, third] })
+      .expect(200);
+    await assertSelection([second, third]);
+    await api
+      .patch(path)
+      .set(headers)
+      .send({ studentIds: [second, third] })
+      .expect(200);
+    await api.patch(path).set(headers).send({ studentIds: [] }).expect(200);
+    await assertSelection([]);
+    await api
+      .get(`/api/v1/students/${second}/parents`)
+      .set(headers)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject([
+          { parentId: ids.parentId, isPrimary: true },
+        ]),
+      );
+  });
+
+  it('can edit an unlinked student and rejects inactive or cross-tenant parents without applying the edit', async () => {
+    const owner = sessions.get(UserRole.Owner)!;
+    const api = request(app.getHttpServer());
+    const headers = {
+      Authorization: `Bearer ${owner.accessToken}`,
+      'X-Tenant-Id': ids.tenantId,
+    };
+    const otherStudent = await dataSource.manager.findOneByOrFail(
+      StudentEntity,
+      { id: ids.otherTenantStudentId },
+    );
+    const parentRepository = dataSource.getRepository(ParentEntity);
+    const foreignParent = await parentRepository.save(
+      parentRepository.create({
+        tenantId: otherStudent.tenantId,
+        name: 'Other Bimbel Parent',
+        phoneNumber: '081200000011',
+        contactEmail: 'foreign-management-parent@example.com',
+        status: EntityStatus.Active,
+      }),
+    );
+    const inactiveParent = await parentRepository.save(
+      parentRepository.create({
+        tenantId: ids.tenantId,
+        name: 'Inactive Management Parent',
+        phoneNumber: '081200000012',
+        contactEmail: 'inactive-management-parent@example.com',
+        status: EntityStatus.Inactive,
+      }),
+    );
+    const { body: student } = await api
+      .post('/api/v1/students')
+      .set(headers)
+      .send({
+        studentCode: 'STUD-SUBMENU',
+        name: 'Unlinked Student',
+        gender: StudentGender.Female,
+        educationLevel: 'SMP',
+        school: 'SMP GrowDu',
+        address: 'Jakarta',
+      })
+      .expect(201);
+    const studentId = student.id as string;
+    const registrationPath = `/api/v1/students/${studentId}/registration`;
+
+    await api
+      .patch(registrationPath)
+      .set(headers)
+      .send({ name: 'Edited Without Parent' })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          parentId: null,
+          student: { name: 'Edited Without Parent' },
+        }),
+      );
+    for (const parentId of [foreignParent.id, inactiveParent.id]) {
+      await api
+        .patch(registrationPath)
+        .set(headers)
+        .send({ name: 'Invalid Change', parentId })
+        .expect(404);
+    }
+    await api
+      .get(`/api/v1/parents/${foreignParent.id}/students`)
+      .set(headers)
+      .expect(404);
+    await api
+      .get(`/api/v1/students/${studentId}`)
+      .set(headers)
+      .expect(200)
+      .expect(({ body }) => expect(body.name).toBe('Edited Without Parent'));
+    await api
+      .patch(registrationPath)
+      .set(headers)
+      .send({ parentId: ids.parentId })
+      .expect(200)
+      .expect(({ body }) => expect(body.parentId).toBe(ids.parentId));
+  });
+
   it('changes a password, revokes all sessions, and supports logout-all', async () => {
     const first = await login('password-admin@example.com');
     expect(first.response.status).toBe(200);
@@ -767,6 +1113,16 @@ describe('AppController (e2e)', () => {
       api
         .get(`/api/v1/students/mine/${id}`)
         .auth(tutor.accessToken, { type: 'bearer' });
+    const activeGroups = (id = ids.studentId) =>
+      api
+        .get(`/api/v1/students/${id}/study-groups`)
+        .auth(operator.accessToken, { type: 'bearer' });
+    await activeGroups().expect(200, []);
+    await activeGroups(ids.otherTenantStudentId).expect(404);
+    await api
+      .get(`/api/v1/students/${ids.studentId}/study-groups`)
+      .auth(tutor.accessToken, { type: 'bearer' })
+      .expect(403);
     await detail().expect(404);
     await detail(ids.otherTenantStudentId).expect(404);
     await detail('invalid-id').expect(400);
@@ -803,6 +1159,16 @@ describe('AppController (e2e)', () => {
         .expect(201);
       groupIds.push(group.body.id as string);
     }
+
+    const owner = sessions.get(UserRole.Owner)!;
+    await api
+      .get(`/api/v1/students/${ids.studentId}/study-groups`)
+      .auth(owner.accessToken, { type: 'bearer' })
+      .set('X-Tenant-Id', ids.tenantId)
+      .expect(200, [
+        { id: groupIds[0], name: 'Tutor students A' },
+        { id: groupIds[1], name: 'Tutor students B' },
+      ]);
 
     await mine({ limit: 1, search: 'Student E2E' })
       .expect(200)
@@ -900,6 +1266,7 @@ describe('AppController (e2e)', () => {
     await dataSource.manager.update('study_groups', groupIds[1], {
       status: EntityStatus.Inactive,
     });
+    await activeGroups().expect(200, []);
     await mine()
       .expect(200)
       .expect(({ body }) => expect(body.data).toEqual([]));

@@ -28,6 +28,7 @@ import {
   StudentListItemResponseDto,
   StudentParentResponseDto,
   StudentResponseDto,
+  StudentStudyGroupResponseDto,
   StudentsSummaryResponseDto,
 } from './dto/student-response.dto.js';
 import { StudentParentEntity } from './entities/student-parent.entity.js';
@@ -99,6 +100,14 @@ export class StudentsService {
 
   async findOne(tenantId: string, id: string): Promise<StudentResponseDto> {
     return StudentResponseDto.fromEntity(await this.findEntity(tenantId, id));
+  }
+
+  async findActiveStudyGroups(
+    tenantId: string,
+    id: string,
+  ): Promise<StudentStudyGroupResponseDto[]> {
+    await this.findEntity(tenantId, id);
+    return this.studentsRepository.findActiveStudyGroups(tenantId, id);
   }
 
   async create(

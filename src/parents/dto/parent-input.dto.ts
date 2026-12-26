@@ -1,11 +1,15 @@
 import { Transform } from 'class-transformer';
 import {
+  ArrayUnique,
+  IsArray,
   IsEmail,
   IsEnum,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
@@ -17,7 +21,30 @@ const trim = ({ value }: { value: unknown }) =>
 const normalizeEmail = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().toLowerCase() : value;
 
-export class CreateParentDto {
+class ParentStudentIdsDto {
+  @ApiPropertyOptional({
+    type: 'array',
+    items: { type: 'string', format: 'uuid' },
+    description:
+      'Complete selection of linked students. Omit to preserve existing links on update.',
+  })
+  @ValidateIf(
+    (_dto: ParentStudentIdsDto, value: unknown) => value !== undefined,
+  )
+  @Transform(({ value }: { value: unknown }) =>
+    Array.isArray(value)
+      ? value.map((id: unknown) =>
+          typeof id === 'string' ? id.toLowerCase() : id,
+        )
+      : value,
+  )
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  studentIds?: string[];
+}
+
+export class CreateParentDto extends ParentStudentIdsDto {
   @ApiProperty({ minLength: 2, maxLength: 150 })
   @Transform(trim)
   @IsString()
@@ -44,7 +71,7 @@ export class CreateParentDto {
   status?: EntityStatus;
 }
 
-export class UpdateParentDto {
+export class UpdateParentDto extends ParentStudentIdsDto {
   @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
   @IsOptional()
   @Transform(trim)
@@ -95,3 +122,8 @@ export class ParentsQueryDto extends PaginationQueryDto {
   @IsEnum(EntityStatus)
   status?: EntityStatus;
 }
+
+export class LinkedParentStudentsQueryDto extends PickType(PaginationQueryDto, [
+  'page',
+  'limit',
+]) {}

@@ -6,6 +6,14 @@ import {
 } from '../entities/student-parent.entity.js';
 import { StudentEntity, StudentGender } from '../entities/student.entity.js';
 
+export class StudentStudyGroupResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  name: string;
+}
+
 export class StudentResponseDto {
   @ApiProperty({ format: 'uuid' })
   id: string;

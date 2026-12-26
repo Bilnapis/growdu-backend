@@ -195,9 +195,27 @@ export class UpdateStudentRegistrationDto extends UpdateStudentDto {
   @Max(1_000_000_000)
   monthlyFee?: number | null;
 
-  @ApiProperty({ type: UpdateRegisteredParentDto })
+  @ApiPropertyOptional({
+    type: UpdateRegisteredParentDto,
+    description:
+      'Legacy update to the current primary parent profile. Omit when selecting by parentId.',
+  })
+  @ValidateIf(
+    (_dto: UpdateStudentRegistrationDto, value: unknown) => value !== undefined,
+  )
   @IsDefined()
   @ValidateNested()
   @Type(() => UpdateRegisteredParentDto)
-  parent: UpdateRegisteredParentDto;
+  parent?: UpdateRegisteredParentDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Active parent to make primary. Omit both parent fields to keep the current relation.',
+  })
+  @ValidateIf(
+    (_dto: UpdateStudentRegistrationDto, value: unknown) => value !== undefined,
+  )
+  @IsUUID('4')
+  parentId?: string;
 }

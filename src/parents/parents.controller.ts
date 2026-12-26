@@ -30,12 +30,15 @@ import { UserRole } from '../users/entities/user.entity.js';
 import { ProfileAccountsService } from '../users/profile-accounts.service.js';
 import {
   CreateParentDto,
+  LinkedParentStudentsQueryDto,
   ParentsQueryDto,
   UpdateMyChildDto,
   UpdateMyParentProfileDto,
   UpdateParentDto,
 } from './dto/parent-input.dto.js';
 import {
+  LinkedParentStudentResponseDto,
+  ParentWithStudentsResponseDto,
   ParentResponseDto,
   ParentStudentResponseDto,
 } from './dto/parent-response.dto.js';
@@ -115,20 +118,20 @@ export class ParentsController {
   }
 
   @Get()
-  @ApiPaginatedResponse(ParentResponseDto)
+  @ApiPaginatedResponse(ParentWithStudentsResponseDto)
   findAll(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ParentsQueryDto,
-  ): Promise<PaginatedResponse<ParentResponseDto>> {
+  ): Promise<PaginatedResponse<ParentWithStudentsResponseDto>> {
     return this.parentsService.findAll(user.tenantId, query);
   }
 
   @Get(':id')
-  @ApiOkResponse({ type: ParentResponseDto })
+  @ApiOkResponse({ type: ParentWithStudentsResponseDto })
   findOne(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<ParentResponseDto> {
+  ): Promise<ParentWithStudentsResponseDto> {
     return this.parentsService.findOne(user.tenantId, id);
   }
 
@@ -139,6 +142,17 @@ export class ParentsController {
     @Body() dto: CreateParentDto,
   ): Promise<ParentResponseDto> {
     return this.parentsService.create(user.tenantId, dto);
+  }
+
+  @Get(':id/students')
+  @ApiPaginatedResponse(LinkedParentStudentResponseDto)
+  @ApiNotFoundResponse({ description: 'Parent profile is unavailable.' })
+  findLinkedStudents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: LinkedParentStudentsQueryDto,
+  ): Promise<PaginatedResponse<LinkedParentStudentResponseDto>> {
+    return this.parentsService.findLinkedStudents(user.tenantId, id, query);
   }
 
   @Patch(':id')

@@ -3,7 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EntityStatus } from '../../common/enums/entity-status.enum.js';
 import { StudentParentEntity } from '../../students/entities/student-parent.entity.js';
-import { ParentsQueryDto } from '../dto/parent-input.dto.js';
+import {
+  LinkedParentStudentsQueryDto,
+  ParentsQueryDto,
+} from '../dto/parent-input.dto.js';
+import type { ParentChildSummaryDto } from '../dto/parent-response.dto.js';
 import { ParentEntity } from '../entities/parent.entity.js';
 
 @Injectable()
@@ -14,14 +18,6 @@ export class ParentsRepository {
     @InjectRepository(StudentParentEntity)
     private readonly relationsRepository: Repository<StudentParentEntity>,
   ) {}
-
-  create(input: Partial<ParentEntity>): ParentEntity {
-    return this.repository.create(input);
-  }
-
-  save(parent: ParentEntity): Promise<ParentEntity> {
-    return this.repository.save(parent);
-  }
 
   findById(id: string, tenantId: string): Promise<ParentEntity | null> {
     return this.repository.findOne({ where: { id, tenantId } });
@@ -51,9 +47,55 @@ export class ParentsRepository {
 
     return builder
       .orderBy('parent.created_at', 'DESC')
+      .addOrderBy('parent.id', 'ASC')
       .skip((query.page - 1) * query.limit)
       .take(query.limit)
       .getManyAndCount();
+  }
+
+  findLinkedStudentNames(
+    tenantId: string,
+    parentIds: string[],
+  ): Promise<(ParentChildSummaryDto & { parentId: string })[]> {
+    if (parentIds.length === 0) return Promise.resolve([]);
+
+    return this.relationsRepository
+      .createQueryBuilder('membership')
+      .innerJoin(
+        'membership.student',
+        'student',
+        'student.tenantId = membership.tenantId',
+      )
+      .select('membership.parentId', 'parentId')
+      .addSelect('student.id', 'id')
+      .addSelect('student.name', 'name')
+      .where('membership.tenantId = :tenantId', { tenantId })
+      .andWhere('membership.parentId IN (:...parentIds)', { parentIds })
+      .orderBy('student.name', 'ASC')
+      .addOrderBy('student.id', 'ASC')
+      .getRawMany<ParentChildSummaryDto & { parentId: string }>();
+  }
+
+  findLinkedStudents(
+    tenantId: string,
+    parentId: string,
+    { page, limit }: LinkedParentStudentsQueryDto,
+  ): Promise<[StudentParentEntity[], number]> {
+    return this.relationsRepository.findAndCount({
+      where: { tenantId, parentId, student: { tenantId } },
+      relations: { student: true },
+      select: {
+        studentId: true,
+        parentId: true,
+        relationship: true,
+        isPrimary: true,
+        accessStatus: true,
+        student: { id: true, studentCode: true, name: true, status: true },
+      },
+      order: { isPrimary: 'DESC', student: { name: 'ASC', id: 'ASC' } },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
   }
 
   findAccessibleStudents(
